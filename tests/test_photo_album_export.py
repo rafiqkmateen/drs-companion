@@ -272,12 +272,16 @@ class ColorFileTests(AlbumCase):
 
 
 class NameTests(AlbumCase):
-    def test_two_ticked_photos_with_one_file_name_are_refused(self):
+    def test_two_ticked_photos_with_one_file_name_both_export(self):
+        # Changed on purpose in 0.4.12 (R4): no longer refused; the second
+        # goes into its own album and job and its file ends " (2)".
         self.adapter.photo_job(self.work.import_photos, [
             "X:\\A\\SHOT_0004.DNG", "Y:\\B\\SHOT_0004.DNG"])
-        text = self.refused(ids=["p4", "p5"])
-        self.assertIn(out_name("SHOT_0004.DNG"), text)
-        self.assertEqual(len(self.project.photo_albums), 2)
+        run = self.export(ids=["p4", "p5"])
+        self.assertTrue(self.finish(run).done)
+        self.assertEqual(sorted(os.listdir(self.folder)), sorted([
+            out_name("SHOT_0004.DNG"),
+            out_name("SHOT_0004.DNG")[:-4] + " (2).png"]))
 
     def test_file_already_in_the_folder_is_refused(self):
         write_file(os.path.join(self.folder, out_name("SHOT_0023.DNG")),

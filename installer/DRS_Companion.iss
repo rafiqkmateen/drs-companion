@@ -20,7 +20,7 @@
 ;                          silent setup stops with a log line instead.
 
 #define AppName "DRS Companion"
-#define AppVersion "0.4.11"
+#define AppVersion "0.4.16"
 
 #define PyFile "python-3.14.10-amd64.exe"
 #define PyUrl "https://www.python.org/ftp/python/3.14.10/python-3.14.10-amd64.exe"

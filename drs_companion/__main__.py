@@ -150,6 +150,14 @@ def main_web(flags, alert=None, ask=None):
         from drs_companion import rescue as rescue_module
         from drs_companion import winprobe
         controller._force_end = rescue_module.end_drs
+        from drs_companion.adapter import connection
+        controller._end_helpers = connection.end_helpers
+        # And one left from an earlier run, which blocks a reopened DRS.
+        controller.adapter._ready_check.end_stale = \
+            connection.end_stale_helpers
+        # A script server left by a crash serves the new DRS (no line).
+        controller.adapter._ready_check.old_server = \
+            connection.older_script_server
         from drs_companion.adapter import crashlog, readiness
         controller._crash_check = crashlog.CrashRecord(
             readiness.log_folder(os.environ))
@@ -195,13 +203,19 @@ def roll_log(log):
         pass
 
 
-def main(argv=None, alert=None, lock=None):
+def main(argv=None, alert=None, lock=None, takeover=None):
     """Run the app; return the process exit code.
 
     Only one Companion runs at a time (practice runs included, so setup
     never replaces files under a running copy): ``lock`` (default
     startup.hold_single_lock) answers False when another copy holds it.
     ``--check`` never takes it.
+
+    0.4.12: when the lock is held, ``takeover`` may replace a copy that
+    has gone silent: "started" goes on, "declined" stops quietly, anything
+    else says Companion is already running, as before. Its default, only
+    with the real lock, is rescue.take_over with the real record and a
+    Yes/No box.
     """
     argv = list(sys.argv[1:] if argv is None else argv)
     unknown = [a for a in argv if a not in KNOWN_FLAGS]
@@ -215,15 +229,43 @@ def main(argv=None, alert=None, lock=None):
     if not startup.python_ok():
         print("DRS Companion needs Python 3.10 or later.")
         return 1
-    if not (lock or startup.hold_single_lock)():
-        print(startup.ALREADY_RUNNING_TEXT)  # a console shows it
-        if alert is not None:  # no console (the launcher): a message box
-            alert(startup.ALREADY_RUNNING_TEXT)
-        return 1
+    held = lock or startup.hold_single_lock
+    if not held():
+        if takeover is None and lock is not None:
+            # A lock given by a test never meets the real helper record.
+            takeover = lambda: None  # noqa: E731
+        outcome = _take_over(takeover, held)
+        if outcome == "declined":
+            print("DRS Companion was not started.")
+            return 1
+        if outcome != "started":
+            print(startup.ALREADY_RUNNING_TEXT)  # a console shows it
+            if alert is not None:  # no console (the launcher): a box
+                alert(startup.ALREADY_RUNNING_TEXT)
+            return 1
     flags = [a for a in argv if a in SCREEN_FLAGS]
     if alert is None:  # a console shows what happens
         return main_web(flags)
     return main_web(flags, alert=alert)
+
+
+def _take_over(takeover, lock):
+    """Run the take-over of a silent copy; any trouble counts as none."""
+    try:
+        if takeover is None:
+            from drs_companion import rescue
+            return rescue.take_over(rescue.record_path(), ask_yes_no, lock)
+        return takeover()
+    except Exception:  # noqa: BLE001 - doubt: say it is running, as before
+        return None
+
+
+def ask_yes_no(text, title="DRS Companion"):
+    """Ask in a Windows box; return True for Yes."""
+    import ctypes
+    # 0x4 Yes and No, 0x20 a question icon, 0x40000 kept in front.
+    return ctypes.windll.user32.MessageBoxW(
+        None, str(text), title, 0x4 | 0x20 | 0x40000) == 6
 
 
 def message_box(text, title="DRS Companion"):

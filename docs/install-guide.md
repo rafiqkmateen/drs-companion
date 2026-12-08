@@ -42,7 +42,7 @@ using it. A download that fails its check is thrown away, never used:
 
 ## Install
 
-1. Close Companion if it is open. Double-click the setup file, `DRS_Companion_Setup_0.4.11.exe`.
+1. Close Companion if it is open. Double-click the setup file, `DRS_Companion_Setup_0.4.16.exe`.
    If Companion 0.4.5 or newer is still running, setup asks you to close it, then press
    **OK**. Companion keeps running for a few seconds after its window is closed, so setup
    can still see it then: wait a moment and press **OK** again. Companion 0.4.4 and
@@ -171,6 +171,10 @@ on (it asks at the next start).
 | "Setup has detected that DRS Companion is currently running" (or "Uninstall has detected ...") | Close Companion (its window, or **Close Companion**), wait a few seconds, then press **OK**. If you closed its window while it was rendering, it closes by itself when the render ends. If setup keeps saying this, DRS may be stuck: close DRS (if it does not close, end **DaVinci Resolve** in Task Manager), wait a few seconds, then press **OK** |
 | "Companion's start-up check found a problem" (during setup) | Open the setup log, a file named `Setup Log ...` in your temporary folder (`%TEMP%`) |
 | "Companion stopped with a problem" | Read `DRS_Companion.log` in the Companion folder |
+| "DRS Companion is already running." | Look for it on the taskbar. If you have just closed its window, wait a few seconds and start it again |
+| A box: "DRS Companion is already open, but it has not answered for 25 seconds ..." | A copy of Companion is stuck, usually because DRS is. **Yes** closes that copy and starts a new one; DRS is left as it is. If DRS is only playing a timeline, press **No** and pause it |
+| "Companion could not confirm that ... in DRS is the project that was listed" (after **Delete** or **Open** in **Projects**) | Nothing was deleted or opened. Press **Projects** again and select again; see [Projects: open or delete](how-to-use.md#projects-open-or-delete) |
+| Two photos with the same name were exported | Nothing is wrong: the second file's name ends ` (2).png`; see [Photos](how-to-use.md#photos) |
 | Disconnected | Open DRS, check **External scripting using** is **Local**, press **Try again** |
 
 ## Uninstall

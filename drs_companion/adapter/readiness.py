@@ -10,13 +10,32 @@ DaVinci Resolve"; DRS's script link is up when a later line says "Started
 script server:" (11 to 40 seconds after on good starts). A start counts as
 this run's only when it is no older than the DRS program's start time (read
 from Windows; if that cannot be read, the moment DRS was first seen
-running). READY comes SETTLE_SECONDS after the server line (a bare line
+running). DRS's render helper (a second Resolve.exe with -bgr, started at
+the first render; it logs its own Running line, never a server line) is
+not a start: when every copy was read, this run's line is its first
+Running line, not the helper's later one, and with only helpers left DRS
+is closed (NOT_RUNNING: nothing is asked, as that call hung on real DRS).
+A copy not read in full keeps the old, waiting rule.
+A helper older than DRS itself is left from an earlier run and stops the
+new DRS's script link, so the real start ends it (tried on real DRS
+21.2.1, 2026-12-07). Ended while DRS still starts, the server line follows
+as usual; ended after DRS showed its first page, no line comes. With no
+server line DRS is then never asked sooner than FREED_SECONDS after the
+ending.
+READY comes SETTLE_SECONDS after the server line (a bare line
 with no time counts when it follows this run's Running line). Otherwise
 Companion asks anyway once DRS has run NO_SERVER_SECONDS (this run's
 Running line is there but no server line), or GIVE_UP_SECONDS when the log
 is unreadable or holds no line for this run (a run of hours, its lines
 rolled out). A run found ready stays ready while its program runs, even
 if a second copy of DRS is started.
+DRS's crash report window (Resolve.exe -reportCrash) is not DRS either: it
+counts like a render helper, except that it is never ended. It holds the
+old script server (fuscript.exe -s) alive; a new DRS then uses that one
+and logs no server line (real DRS, 2026-12-08). So when every copy was
+read, this run's Running line is there with no server line, its first
+page is past and a script server older than this run runs, it is READY
+(the real start wires that look; DRS is never asked to find out).
 """
 
 from __future__ import annotations
@@ -27,6 +46,8 @@ import re
 import sys
 from datetime import datetime, timedelta
 
+from drs_companion import rescue
+
 READY, STARTING, NOT_RUNNING = "ready", "starting", "not running"
 STARTING_TEXT = ("DaVinci Resolve is starting. Companion connects by itself "
                  "once DRS is ready.")
@@ -34,6 +55,8 @@ SETTLE_SECONDS = 5
 GIVE_UP_SECONDS = 120  # no line for this run, or no readable log
 NO_SERVER_SECONDS = 600  # this run's Running line, no server line yet
 START_SLACK_SECONDS = 2  # a Running line this much before the start counts
+FREED_SECONDS = 60  # after ending a helper; real DRS answered at 45
+PAGE_PAST_SECONDS = 10  # a first page this old: the server's turn is over
 TAIL_BYTES = 256 * 1024
 LOG_NAME = "davinci_resolve.log"
 RUNNING_MARK = "Running DaVinci Resolve"
@@ -116,13 +139,16 @@ def last_main_page(text):
     return found
 
 
-def decide(text, now, since):
+def decide(text, now, since, first=False):
     """READY or STARTING from the log ``text`` (None: unreadable).
 
     ``since`` is when this DRS run began (its start time, or when it was
     first seen running); None counts as now. With this run's "Running" line
     and no server line after it, DRS gets NO_SERVER_SECONDS; with no line
-    for this run (or no readable log), GIVE_UP_SECONDS.
+    for this run (or no readable log), GIVE_UP_SECONDS. This run's line is
+    the last Running line since then, or with ``first`` (every Resolve.exe
+    was read and ``since`` is a real start time) the first: a later one
+    can then only be DRS's render helper's, or a copy already gone.
     """
     since = now if since is None else since
     age = now - since
@@ -142,13 +168,69 @@ def decide(text, now, since):
     if not runs:  # no line for this run yet, or the log is unreadable
         return READY if age >= timedelta(seconds=GIVE_UP_SECONDS) \
             else STARTING
-    began = max(runs)
+    began = min(runs) if first else max(runs)
     later = [s for s in servers if s >= began]
     if later:
         return READY if now >= min(later) + \
             timedelta(seconds=SETTLE_SECONDS) else STARTING
     return READY if age >= timedelta(seconds=NO_SERVER_SECONDS) \
         else STARTING
+
+
+def server_state(text, since, now):
+    """Return (has a server line, past its turn) for the run ``since``.
+
+    Past its turn: DRS showed a page PAGE_PAST_SECONDS ago or more, and
+    its server line, which follows the first page within seconds on a good
+    start, is not there.
+    """
+    floor = since - timedelta(seconds=START_SLACK_SECONDS)
+    server, paged, last = False, False, None
+    for line in (text or "").splitlines():
+        when = _when(line)
+        if when is not None:
+            last = when
+        stamp = when or last
+        if stamp is None or stamp < floor:
+            continue
+        if SERVER_MARK in line:
+            server = True
+        elif _PAGE.search(line) and \
+                now - stamp >= timedelta(seconds=PAGE_PAST_SECONDS):
+            paged = True
+    return server, paged and not server
+
+
+def has_running_line(text, since):
+    """True when the log holds a Running line for the run ``since``."""
+    floor = since - timedelta(seconds=START_SLACK_SECONDS)
+    for line in (text or "").splitlines():
+        when = _when(line)
+        if RUNNING_MARK in line and when is not None and when >= floor:
+            return True
+    return False
+
+
+def only_helpers(read):
+    """True when every running copy was read and all are render helpers."""
+    helpers = getattr(read, "helpers", 0)
+    return getattr(read, "complete", False) is True and not read and \
+        isinstance(helpers, int) and helpers > 0
+
+
+def link_gone(runs, read):
+    """True when the DRS a link was made with has surely gone.
+
+    ``runs``: the start times of the copies running when it was made;
+    ``read``: what runs now. Only helpers left, or every copy read in full
+    and none of those still among them (closed, or opened again). A second
+    copy never counts, and a copy not read in full keeps the link.
+    """
+    if only_helpers(read):
+        return True
+    if not runs or getattr(read, "complete", False) is not True:
+        return False
+    return not set(runs) & set(read)
 
 
 class DrsReadiness:
@@ -173,6 +255,55 @@ class DrsReadiness:
         self._now = now or datetime.now
         self._seen = None  # when DRS was first seen running this time
         self._ready_run = None  # the run already found ready (its start)
+        # The last look found only render helpers: DRS is surely closed.
+        self.helpers_only = False
+        # Ends helpers older than DRS; wired only by the real start.
+        self.end_stale = None
+        # run -> True when a script server older than it runs; wired
+        # only by the real start.
+        self.old_server = None
+        self._freed = None  # (run, when) a stale helper was ended
+
+    def _read_times(self):
+        try:
+            return self._started_at()
+        except Exception:  # noqa: BLE001 - unknown start time
+            return None
+
+    def _free(self, run, text, now):
+        """End a helper left from an earlier run, unless DRS's link is up."""
+        if server_state(text, run, now)[0]:
+            return
+        try:
+            ended = self.end_stale()
+        except Exception:  # noqa: BLE001 - it stays
+            ended = 0
+        if ended:
+            self._freed = (run, now)
+
+    def _after_ending(self, run, text, now, first):
+        """READY or STARTING once a stale helper was ended for ``run``."""
+        server, past = server_state(text, run, now)
+        if server:
+            return decide(text, now, run, first=first)
+        if now - self._freed[1] < timedelta(seconds=FREED_SECONDS):
+            return STARTING
+        return READY if past else decide(text, now, run, first=first)
+
+    def _held_server(self, run, text, now, first):
+        """True when a script server left from before ``run`` serves it.
+
+        Only once this run's first page is past (never while DRS starts)
+        and only with every copy read; a look that fails is no.
+        """
+        if self.old_server is None or not first or \
+                server_state(text, run, now) != (False, True) or \
+                not has_running_line(text, run):
+            return False
+        try:
+            return self.old_server(run) is True
+        except Exception:  # noqa: BLE001 - unknown: keep waiting
+            return False
 
     def __call__(self):
         """Return READY, STARTING or NOT_RUNNING; never raises."""
@@ -181,15 +312,21 @@ class DrsReadiness:
         except Exception:  # noqa: BLE001 - unknown
             running = None
         now = self._now()
+        self.helpers_only = False
         if running is False:
-            self._seen = self._ready_run = None
+            self.helpers_only = only_helpers(self._read_times())
+            self._seen = self._ready_run = self._freed = None
             return NOT_RUNNING
         if self._seen is None:
             self._seen = now
-        try:
-            started = self._started_at()
-        except Exception:  # noqa: BLE001 - unknown start time
-            started = None
+        started = self._read_times()
+        complete = getattr(started, "complete", False) is True
+        if only_helpers(started):
+            # DRS itself is closed: never asked (the call hung on real DRS);
+            # a fresh start is judged anew.
+            self.helpers_only = True
+            self._seen = self._ready_run = self._freed = None
+            return NOT_RUNNING
         if isinstance(started, datetime):
             started = [started]
         times = [t for t in (started or ()) if isinstance(t, datetime)]
@@ -204,7 +341,17 @@ class DrsReadiness:
             text = self._read_log()
         except Exception:  # noqa: BLE001 - unreadable log
             text = None
-        answer = decide(text, now, run)
+        if self.end_stale is not None and complete and times and \
+                getattr(started, "helpers", 0):
+            self._free(run, text, now)
+        first = complete and bool(times)
+        if self._freed is not None and self._freed[0] == run:
+            answer = self._after_ending(run, text, now, first)
+        else:
+            answer = decide(text, now, run, first=first)
+            if answer != READY and \
+                    self._held_server(run, text, now, first):
+                answer = READY
         self._ready_run = run if answer == READY else None
         return answer
 
@@ -212,6 +359,23 @@ class DrsReadiness:
 # ----- the DRS program's start time (Windows; read only, starts nothing) --
 
 _EPOCH_AS_FILETIME = 116444736000000000
+CRASH_REPORT = "crash report"  # a copy's kind: not DRS, never ended
+
+
+class StartTimes(list):
+    """Start times, plus how they were read.
+
+    ``complete``: every running copy was read in full (start time and
+    command line). ``helpers``: how many were not DRS itself (render
+    helpers, crash report windows; left out). A plain list, as tests give,
+    is read as not complete.
+    """
+
+    def __init__(self, times=(), complete=False, helpers=0):
+        """Keep ``times`` and how the processes were read."""
+        super().__init__(times)
+        self.complete = complete
+        self.helpers = helpers
 
 
 def resolve_start_times(name="resolve.exe"):
@@ -219,17 +383,45 @@ def resolve_start_times(name="resolve.exe"):
 
     The check judges the newest unless a run already found ready still
     runs, so a left-over hung copy cannot make a fresh start look old (and
-    so ready), and a second copy cannot end a working link.
+    so ready), and a second copy cannot end a working link. DRS's render
+    helper (a second Resolve.exe with the argument -bgr, started at the
+    first render, seen on 21.2.1 on 2026-12-07) is not a DRS start and is
+    left out; a copy whose command line cannot be read still counts.
     """
     if sys.platform != "win32":
         return []
     try:
-        return _start_times_win(name.lower())
+        found = _processes_win(name.lower())
     except Exception:  # noqa: BLE001 - unknown
         return []
+    other = (True, CRASH_REPORT)  # kinds that are not DRS itself
+    helpers = sum(1 for _, _, kind in found if kind in other)
+    times = sorted(made for _, made, kind in found
+                   if kind not in other and made is not None)
+    complete = all(kind in other or (kind is False and made is not None)
+                   for _, made, kind in found)
+    return StartTimes(times, complete=complete, helpers=helpers)
 
 
-def _start_times_win(name):
+def _is_helper(command_line):
+    """True when the first argument is -bgr, CRASH_REPORT for DRS's crash
+    report window; False for DRS itself; None when unreadable."""
+    if command_line is None:
+        return None
+    if rescue.is_crash_report(command_line):
+        return CRASH_REPORT
+    # Only as the first argument (as seen): a project path holding " -bgr "
+    # must not make a real DRS look like a helper.
+    return rescue.first_argument(command_line) == "-bgr"
+
+
+def _processes_win(name, classify=None):
+    """Return (pid, start time or None, helper True/False/None) each.
+
+    ``classify`` reads the kind from a command line (None when it cannot
+    be read); by default _is_helper.
+    """
+    classify = classify or _is_helper
     from ctypes import wintypes
 
     class Entry(ctypes.Structure):
@@ -249,7 +441,7 @@ def _start_times_win(name):
     kernel.OpenProcess.restype = wintypes.HANDLE
     snapshot = kernel.CreateToolhelp32Snapshot(0x2, 0)  # processes
     if not snapshot or snapshot == wintypes.HANDLE(-1).value:
-        return []
+        raise OSError("no process snapshot")
     pids = []
     try:
         entry = Entry()
@@ -261,19 +453,26 @@ def _start_times_win(name):
             more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
     finally:
         kernel.CloseHandle(snapshot)
-    times = []
+    found = []
     for pid in pids:
         handle = kernel.OpenProcess(0x1000, False, pid)  # query limited
         if not handle:
+            found.append((pid, None, None))
             continue
         try:
             made, gone, k, u = (wintypes.FILETIME() for _ in range(4))
+            when = None
             if kernel.GetProcessTimes(handle, ctypes.byref(made),
                                       ctypes.byref(gone), ctypes.byref(k),
                                       ctypes.byref(u)):
                 ticks = (made.dwHighDateTime << 32) | made.dwLowDateTime
-                times.append(datetime.fromtimestamp(
-                    (ticks - _EPOCH_AS_FILETIME) / 1e7))
+                when = datetime.fromtimestamp(
+                    (ticks - _EPOCH_AS_FILETIME) / 1e7)
+            try:
+                kind = classify(rescue.command_line(handle))
+            except Exception:  # noqa: BLE001 - unreadable: it counts
+                kind = None
+            found.append((pid, when, kind))
         finally:
             kernel.CloseHandle(handle)
-    return sorted(times)
+    return found

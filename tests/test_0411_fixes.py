@@ -11,9 +11,7 @@ import os
 import re
 import unittest
 
-from drs_companion import __version__
 from drs_companion.web.server import STATIC_DIR
-from tests.helpers import PROJECT_DIR
 
 
 def read_static(name):
@@ -224,25 +222,7 @@ class ScrollKeptTests(unittest.TestCase):
             self.assertEqual(self.js.count("'data-k': 'dlg-%s'" % name), 1)
 
 
-class VersionTests(unittest.TestCase):
-    def read(self, *parts):
-        with open(os.path.join(PROJECT_DIR, *parts), encoding="utf-8") as h:
-            return h.read()
-
-    def test_version_is_0411_everywhere(self):
-        self.assertEqual(__version__, "0.4.11")
-        self.assertIn('#define AppVersion "0.4.11"',
-                      self.read("installer", "DRS_Companion.iss"))
-        self.assertIn("version: '0.4.11'",
-                      self.read("drs_companion", "web", "static", "app.js"))
-        for name in ("install-guide.md", "how-to-use.md"):
-            self.assertIn("DRS_Companion_Setup_0.4.11.exe",
-                          self.read("docs", name))
-        readme = self.read("README.md")
-        self.assertIn("releases/download/v0.4.11/"
-                      "DRS_Companion_Setup_0.4.11.exe", readme)
-        self.assertIn("Get-FileHash .\\DRS_Companion_Setup_0.4.11.exe",
-                      readme)
+# The version and README pins moved to test_0412_fixes.py in 0.4.12.
 
 
 if __name__ == "__main__":

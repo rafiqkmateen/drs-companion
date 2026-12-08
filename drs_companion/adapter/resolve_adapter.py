@@ -109,6 +109,7 @@ def resolve_job(func):
     @functools.wraps(func)
     def wrapper(self, *args, **kwargs):
         self._check_thread()
+        self._forget_closed_link()
         try:
             return func(self, *args, **kwargs)
         except AdapterError:
@@ -163,6 +164,10 @@ class Status:
     starting: bool = False    # DRS runs but is not ready: it was not asked
     project_list: bool = False  # DRS shows no page: its project list is up
     folder: str = ""  # DRS's current project folder name ("" at the top)
+    # The open project's creationDate when its name is listed in that
+    # folder ("" when not known); 0.4.12, so notes are forgotten only for
+    # the very project deleted.
+    project_created: str = ""
     # DRS answered but is not Studio 21.2 or newer, or would not say:
     # Companion may not be used (only product, version, Studio were read).
     blocked: bool = False
@@ -261,6 +266,25 @@ class PhotoAlbumRun:
     # Media Pool ids of the ticked PNG and JPG photos: they get no color
     # file (they are finished pictures already).
     plain: set = field(default_factory=set)
+    # 0.4.12: photos of the same name (a.jpg, a.tif) go into separate albums,
+    # one job each, started together. ``groups`` holds each photo's album
+    # number; ``albums`` and ``jobs`` hold every one (``album`` and ``job``
+    # are the first).
+    groups: list = field(default_factory=list)
+    albums: list = field(default_factory=list)
+    jobs: list = field(default_factory=list)
+
+    def album_text(self):
+        """Return "album <name>", or "albums <a> and <b>" for several."""
+        names = self.albums or [self.album]
+        if len(names) == 1:
+            return "album " + names[0]
+        return "albums " + ", ".join(names[:-1]) + " and " + names[-1]
+
+    def left_text(self):
+        """Say the new album or albums were left in the project."""
+        return "The new %s %s left in the project." % (
+            self.album_text(), "was" if len(self.albums) < 2 else "were")
 
     def carry_text(self):
         """Name the photos this run gave the color file, or ""."""
@@ -463,6 +487,13 @@ class ResolveAdapter:
             else:
                 ready_check = lambda: readiness.READY  # noqa: E731
         self._ready_check = ready_check
+        # Has the DRS the link was made with gone? Asked before every job.
+        self._link_runs = ()  # the copies running when it was made
+        self._runs_check = readiness.resolve_start_times if real \
+            else (lambda: ())
+        self._closed_check = (lambda: readiness.link_gone(
+            self._link_runs, readiness.resolve_start_times())) if real \
+            else (lambda: False)
         if page_log is None:
             folder = readiness.log_folder(self._env)
             page_log = (lambda: readiness.read_log_tail(folder)) if real \
@@ -475,6 +506,12 @@ class ResolveAdapter:
         self._now = now or datetime.datetime.now
         self._resolve = None
         self._was_lost = False  # DRS stopped answering since the last connect
+        # This DRS run has answered Companion (cleared when DRS is seen
+        # not running or starting): a later silence is not a setting.
+        self._answered = False
+        # The last project listing's library, open project and saved
+        # dates (list_projects), checked before Delete and Open.
+        self._listing = None
         # The last DRS that answered does not qualify (requirements): the
         # quiet look reads only its product, version and Studio.
         self._blocked = False
@@ -525,6 +562,18 @@ class ResolveAdapter:
             self._was_lost = True
             _detail("lost the connection", error)
             self._say("Lost the connection to DaVinci Resolve.", "warning")
+
+    def _forget_closed_link(self):
+        """Once the linked DRS has gone, never use the old link."""
+        if self._resolve is None:
+            return
+        try:
+            closed = self._closed_check()
+        except Exception:  # noqa: BLE001 - doubt: the link stays
+            closed = False
+        if closed:
+            self._lost("the DRS this link was made with has gone")
+            self._clips = {}  # its clips are not asked either
 
     def _pm(self):
         if self._resolve is None:
@@ -700,9 +749,12 @@ class ResolveAdapter:
         check that fails counts as STARTING (nothing is asked).
         """
         try:
-            return self._ready_check()
+            gate = self._ready_check()
         except Exception:  # noqa: BLE001 - doubt means do not ask
-            return readiness.STARTING
+            gate = readiness.STARTING
+        if gate != readiness.READY:
+            self._answered = False  # closed or starting: a new run next
+        return gate
 
     def _drop_link(self):
         """Forget a link from an earlier DRS run without using it."""
@@ -736,6 +788,11 @@ class ResolveAdapter:
     def _disconnected(self, message, running=None):
         if running is None:
             running = self._process_check()
+        if not message and running and self._answered:
+            # It answered this run: a quit, or a hang, not the setting.
+            message = ("DaVinci Resolve stopped answering. If DRS is "
+                       "closing, wait: Companion says when it has closed. "
+                       "If DRS stays open, press Refresh.")
         if not message:
             message = ("DaVinci Resolve is running but does not answer. "
                        "Check that External scripting is set to Local."
@@ -773,6 +830,7 @@ class ResolveAdapter:
             resolve = None
         if not resolve:
             return self._disconnected("")
+        self._answered = True
         # Checked before the link is kept: a DRS that does not qualify is
         # asked nothing more, and no other job can reach it.
         product, version, studio = self._identity(resolve)
@@ -787,6 +845,10 @@ class ResolveAdapter:
                           message=requirements.BLOCKED_REFUSED_TEXT)
         self._blocked = False
         self._resolve = resolve
+        try:
+            self._link_runs = tuple(self._runs_check())
+        except Exception:  # noqa: BLE001 - unknown: only helpers count
+            self._link_runs = ()
         status = self.status()
         status.after_lost, self._was_lost = self._was_lost, False
         self._say("Connected to %s %s." % (status.product, status.version),
@@ -836,6 +898,9 @@ class ResolveAdapter:
             timeline = project.GetCurrentTimeline()
             status.timeline = timeline.GetName() if timeline else ""
             status.project_id = str(project.GetUniqueId() or "")
+            if status.project:
+                status.project_created = (self._created_now(manager) or
+                                          {}).get(status.project, "")
             folder = project.GetMediaPool().GetCurrentFolder()
             for item in (folder.GetClipList() or []) if folder else []:
                 try:
@@ -890,6 +955,11 @@ class ResolveAdapter:
             self._drop_link()
             return ("starting",)
         if gate == readiness.NOT_RUNNING:
+            if self._resolve is not None and \
+                    getattr(self._ready_check, "helpers_only", False):
+                # DRS is surely closed: the old link is never used again.
+                self._drop_link()
+                return ("lost",)
             # One missed process look is not "gone": the link is kept and
             # the process watch (two misses) decides.
             return ("silent",) if self._resolve is None else None
@@ -1033,34 +1103,130 @@ class ResolveAdapter:
             return None
         return [n for n in listed if isinstance(n, str)]
 
+    @staticmethod
+    def _created_now(manager, key="creationDate"):
+        """Return {name: creationDate} for DRS's current folder, or None.
+
+        ``key`` names another date to read (lastModifiedDate). Only names
+        whose date is non-empty text are kept. A call that fails or does
+        not give a dict (for example a DRS without it) gives None.
+        """
+        try:
+            found = manager.GetProjectAttributesInCurrentFolder()
+        except Exception as error:  # noqa: BLE001 - unknown: no dates
+            _detail("project dates", error)
+            return None
+        if not isinstance(found, dict):
+            return None
+        dates = {}
+        for name, info in found.items():
+            date = info.get(key) if isinstance(info, dict) else None
+            if isinstance(name, str) and isinstance(date, str) and date:
+                dates[name] = date
+        return dates
+
+    def _same_projects(self, manager, names, created, outcome):
+        """Refuse unless each of ``names`` is the very project listed.
+
+        A project is the one listed only when DRS gives it the creationDate
+        it had in the list (``created``: {name: date}); a same-named
+        project in a same-named folder has another. Dates that cannot be
+        read refuse too, with their own message (Open Projects again would
+        only refuse again): do it in DRS itself. Nothing is changed before
+        this check.
+        """
+        now = self._created_now(manager)
+        for name in names:
+            wanted = (created or {}).get(name) if isinstance(
+                created, dict) else None
+            if not isinstance(wanted, str) or not wanted or not now:
+                raise AdapterError(
+                    "DRS did not give its projects' creation dates, so "
+                    "Companion cannot tell that %s is the project that was "
+                    "listed; nothing was changed. %s it in DRS itself "
+                    "instead." % (name, "Open" if "opened" in outcome
+                                  else "Delete"))
+            if now.get(name) != wanted:
+                raise self._not_confirmed(name, outcome)
+
+    @staticmethod
+    def _not_confirmed(name, outcome):
+        return AdapterError(
+            "Companion could not confirm that %s in DRS is the project that "
+            "was listed (DRS may show another folder of the same name), so "
+            "%s. Open Projects again." % (name, outcome))
+
+    @staticmethod
+    def _library_now(manager):
+        """Return DRS's project library (a dict), or None when unknown."""
+        try:
+            found = manager.GetCurrentProjectLibrary()
+        except Exception as error:  # noqa: BLE001 - unknown library
+            _detail("project library", error)
+            return None
+        return dict(found) if isinstance(found, dict) and found else None
+
+    def _same_since_listing(self, manager, names, open_now, outcome):
+        """Refuse unless the library and the saved dates are as listed.
+
+        0.4.16: an exported and imported copy can keep a never-changed
+        project's creationDate, but its lastModifiedDate is the import
+        (real DRS, 2026-12-08). The library must be the listed one (read
+        at one time only counts as changed). The open project's date is
+        never compared (Live Save moves it), whether it was open at
+        listing or is open now (``open_now``). Without a listing in this
+        run nothing is compared here.
+        """
+        listing = self._listing
+        if listing is None or not names:
+            return
+        if self._library_now(manager) != listing["library"]:
+            raise self._not_confirmed(names[0], outcome)
+        now = self._created_now(manager, "lastModifiedDate") or {}
+        for name in names:
+            if name in (listing["open"], open_now):
+                continue
+            if now.get(name) != listing["modified"].get(name):
+                raise self._not_confirmed(name, outcome)
+
     @resolve_job
     def list_projects(self):
         """Return the projects in DRS's current project folder (read only).
 
-        {"folder", "names", "open", "open_saved"}: ``open`` is the open
-        project's name ("" with none); ``open_saved`` says it is listed
-        and not a never-saved untitled project.
+        {"folder", "names", "open", "open_saved", "created"}: ``open`` is
+        the open project's name ("" with none); ``open_saved`` says it is
+        listed and not a never-saved untitled project; ``created`` maps a
+        name to its creationDate ({} when DRS does not give them, and then
+        Delete and Open refuse).
         """
         manager = self._pm()
         folder = self._folder_now(manager)
         names = self._names_now(manager)
         if names is None:
             raise AdapterError("DRS did not give its list of projects.")
+        created = self._created_now(manager) or {}
         project = manager.GetCurrentProject()
         title = (project.GetName() or "") if project else ""
         untitled = bool(UNTITLED_PROJECT.fullmatch(title))
+        # 0.4.16: compared again before Delete and Open.
+        self._listing = {
+            "library": self._library_now(manager), "open": title,
+            "modified": self._created_now(manager, "lastModifiedDate") or {}}
         return {"folder": folder, "names": names, "open": title,
                 "open_saved": bool(title) and title in names and
-                not untitled}
+                not untitled,
+                "created": {n: d for n, d in created.items() if n in names}}
 
     @resolve_job
-    def open_project(self, name, folder):
+    def open_project(self, name, folder, created=None):
         """Save the open project, then open the listed project ``name``.
 
         Refused during a render or the app's photo export, when DRS's
-        project folder is no longer ``folder``, and for a name not listed
-        there. The open project is saved as for New project (a never-saved
-        one with work refuses). Returns the name.
+        project folder is no longer ``folder``, for a name not listed
+        there, and (0.4.12) when that name's creationDate is not the one
+        listed in ``created`` ({name: date}). The open project is saved as
+        for New project (a never-saved one with work refuses). Returns the
+        name.
         """
         manager = self._pm()
         self._refuse_during_album()
@@ -1077,7 +1243,10 @@ class ResolveAdapter:
         if name not in listed:
             raise AdapterError("The project %s is not in DRS's project folder "
                                "any more; nothing was opened." % name)
+        self._same_projects(manager, [name], created, "nothing was opened")
         title = current.GetName() if current else None
+        self._same_since_listing(manager, [name], title,
+                                 "nothing was opened")
         if title == name and not UNTITLED_PROJECT.fullmatch(name):
             self._say("The project %s is already open." % name)
             return name
@@ -1099,18 +1268,21 @@ class ResolveAdapter:
         return name
 
     @resolve_job
-    def delete_projects(self, names, folder, forget=None):
+    def delete_projects(self, names, folder, forget=None, created=None):
         """Delete the listed projects ``names``; DRS keeps no copy.
 
         Exactly these names, compared exactly, re-checked against DRS's
-        current folder, which must still be ``folder``. Nothing at all is
+        current folder, which must still be ``folder``; (0.4.12) each name
+        still listed must still have the creationDate listed in
+        ``created`` ({name: date}), or nothing at all is done. Nothing is
         done while DRS renders or the app's photo export runs. The open
         project is saved and closed only when its name is ticked and DRS
         refuses to delete that name while it is open (a failed save keeps
         it), and never when it has the name DRS gives never-saved projects.
         ``forget`` maps a name to the ids of Companion's notes recorded
         for it in this folder; those of deleted names are dropped from the
-        projects this app made. Returns {"deleted", "missing", "failed":
+        projects this app made, and so is the id of the open project when
+        it was closed and deleted. Returns {"deleted", "missing", "failed":
         [(name, why)], "closed", "closed_name", "forgotten_ids"}.
         """
         if not isinstance(names, list) or not names or \
@@ -1133,11 +1305,14 @@ class ResolveAdapter:
             raise AdapterError("DRS did not give its list of projects; "
                                "nothing was deleted.")
         targets = [n for n in names if n in listed]
+        self._same_projects(manager, targets, created, "nothing was deleted")
+        title = project.GetName() if project else None
+        self._same_since_listing(manager, targets, title,
+                                 "nothing was deleted")
         result = {"deleted": [], "missing": [n for n in names
                                              if n not in listed],
                   "failed": [], "closed": False, "closed_name": None,
                   "forgotten_ids": []}
-        title = project.GetName() if project else None
         if isinstance(title, str) and title in targets:
             targets.remove(title)
             if UNTITLED_PROJECT.fullmatch(title):
@@ -1163,6 +1338,9 @@ class ResolveAdapter:
                 keep = str(project.GetUniqueId() or "") or None
             except Exception:  # noqa: BLE001 - unknown: nothing kept back
                 keep = None
+        # A closed and deleted open project is forgotten only through a
+        # matching record in ``forget`` (folder, name and date), like any
+        # other: its own id alone is not enough (audit, 0.4.12).
         result["forgotten_ids"] = self._forget_projects(
             result["deleted"], forget or {}, keep)
         for name in result["deleted"]:
@@ -2593,7 +2771,10 @@ class ResolveAdapter:
         on node 1 of each raw photo that has none (a PNG or JPG gets
         none, so ``lut`` may be None when only those are ticked), then ONE
         album render job with photo render settings PNG, 16 bit, original
-        size (a video render preset cannot be loaded for an album). Never
+        size (a video render preset cannot be loaded for an album). Photos
+        of the same name (a.jpg, a.tif) would be written to one file, so
+        they go into separate albums, one job each, all started together
+        (0.4.12; the later files end " (2)" and so on). Never
         SetRenderSettings, LoadRenderPreset or AddVersion here. Everything
         checkable is checked before anything changes; returns a
         PhotoAlbumRun.
@@ -2629,8 +2810,9 @@ class ResolveAdapter:
         run = PhotoAlbumRun(folder, "", stamp)
         run.plain = plain
         seen, twice = set(), []
-        for name, clip in photos:
-            output = photo_logic.output_name(name, stamp)
+        run.groups = photo_logic.stem_groups([n for n, _ in photos])
+        for (name, clip), group in zip(photos, run.groups):
+            output = photo_logic.output_name(name, stamp, group)
             if output.casefold() in seen:
                 twice.append(output)
             seen.add(output.casefold())
@@ -2649,34 +2831,35 @@ class ResolveAdapter:
                                    folder))
         run.before = project.GetCurrentTimeline()
         self._open_page("photo")
-        album = self._make_export_album(project, [c for _, c in photos],
-                                        run)
+        albums = self._make_export_albums(project, [c for _, c in photos],
+                                          run)
         try:
-            self._queue_album(project, album, run, lut)
+            self._queue_album(project, albums, run, lut)
         except AdapterError as error:
-            if run.job is not None:
-                self._drop_unstarted(project, run.job)
-            text = "Nothing was exported: %s The new album %s was left in " \
-                "the project." % (str(error).rstrip(".") + ".", run.album)
+            for job in run.jobs:
+                self._drop_unstarted(project, job)
+            text = "Nothing was exported: %s %s" % (
+                str(error).rstrip(".") + ".", run.left_text())
             if "now carry the color file" not in text:
                 text += run.carry_text()
             self._say(text, "warning")
             raise AdapterError(text) from error
-        except Exception as error:  # unexpected: still drop the own job
-            if run.job is not None and self._album_running is not run:
-                self._drop_unstarted(project, run.job)
+        except Exception as error:  # unexpected: still drop the own jobs
+            if self._album_running is not run:
+                for job in run.jobs:
+                    self._drop_unstarted(project, job)
             if not run.colored or self._album_running is run:
                 raise
             _detail("photo export", error)
             text = "Nothing was exported: the app hit an error (the "\
-                "details are in DRS_Companion.log). The new album %s was " \
-                "left in the project.%s" % (run.album, run.carry_text())
+                "details are in DRS_Companion.log). %s%s" % (
+                    run.left_text(), run.carry_text())
             self._say(text, "warning")
             raise AdapterError(text) from error
-        self._say("Started the photo render of %s from the new album "
-                  "%s into %s (PNG, 16 bit, original size)." % (
-                      count(len(run.photos), "photo"), run.album, folder),
-                  "good")
+        self._say("Started the photo render of %s from the new %s into %s "
+                  "(PNG, 16 bit, original size)." % (
+                      count(len(run.photos), "photo"), run.album_text(),
+                      folder), "good")
         return run
 
     def _refuse_never_saved(self, project):
@@ -2689,44 +2872,92 @@ class ResolveAdapter:
                                "saved. Save it in Resolve under a name, then "
                                "export again. Nothing was exported.")
 
-    def _make_export_album(self, project, clips, run):
-        """Make the new dated album of the ticked photos; return it."""
+    def _make_export_albums(self, project, clips, run):
+        """Make the new dated album (or one per ``run.groups``); return them.
+
+        Photos of the same name go into separate albums (see
+        photo_logic.stem_groups); with none, there is one album, as before.
+        """
         taken = []
         for index in range(1, (project.GetPhotoAlbumCount() or 0) + 1):
             other = project.GetPhotoAlbumByIndex(index)
             if other is not None:
                 taken.append(other.GetName())
-        run.album = photo_logic.export_album_name(run.stamp, taken)
-        album = project.GetMediaPool().CreatePhotoAlbumFromPhotos(run.album,
-                                                                  clips)
-        if not album:
-            raise AdapterError("Resolve did not make the photo album %s; "
-                               "nothing was exported." % run.album)
-        self._say("Made the photo album %s with the %s." % (
-            run.album, count(len(clips), "selected photo")))
-        return album
+        albums = []
+        for group in range(max(run.groups or [0]) + 1):
+            members = [c for c, g in zip(clips, run.groups or
+                                         [0] * len(clips)) if g == group]
+            name = photo_logic.export_album_name(run.stamp, taken)
+            taken.append(name)
+            album = project.GetMediaPool().CreatePhotoAlbumFromPhotos(
+                name, members)
+            if not album:
+                raise AdapterError("Resolve did not make the photo album %s; "
+                                   "nothing was exported.%s" % (
+                                       name, " " + run.left_text()
+                                       if run.albums else ""))
+            run.albums.append(name)
+            run.album = run.albums[0]
+            albums.append(album)
+            self._say("Made the photo album %s with the %s." % (
+                name, count(len(members), "selected photo")))
+        return albums
 
-    def _queue_album(self, project, album, run, lut):
-        """Open the album, save, set the color file, add and start the job."""
-        if not project.SetCurrentPhotoAlbum(album):
-            raise AdapterError("Resolve did not open the album.")
-        if not self._pm().SaveProject():
-            raise AdapterError("Resolve did not save the project, so the app "
-                               "set no color file.")
-        items = album.GetPhotoList() or []
-        if len(items) != len(run.photos):
-            raise AdapterError("the album holds %s, not %d." % (
-                count(len(items), "photo"), len(run.photos)))
-        run.notes = self._photo_color_file(project, items, lut, run)
+    def _queue_album(self, project, albums, run, lut):
+        """Open the albums, save, set the color file, add and start the jobs.
+
+        One job per album; all of them start in one StartRendering call
+        (seen working on DRS 21.2.1.7 with two albums, 2026-12-07).
+        """
+        # Each album the way one album was proven: current, saved, then
+        # the color file on its own photos (on the Photo page).
+        run.notes = []
+        for group, album in enumerate(albums):
+            if not project.SetCurrentPhotoAlbum(album):
+                raise AdapterError("Resolve did not open the album%s." % (
+                    " " + run.albums[group] if group else ""))
+            if not self._pm().SaveProject():
+                raise AdapterError("Resolve did not save the project, so the "
+                                   "app set no color file%s." % (
+                                       " on the album " + run.albums[group]
+                                       if group else ""))
+            items = album.GetPhotoList() or []
+            wanted = run.groups.count(group) if run.groups else \
+                len(run.photos)
+            if len(items) != wanted:
+                raise AdapterError("the album holds %s, not %d." % (
+                    count(len(items), "photo"), wanted))
+            run.notes += self._photo_color_file(project, items, lut, run)
+        # Then each album's job, as probe 2 did (21.2.1.7): current,
+        # saved, Deliver page, settings, job.
+        current = albums[-1]
+        for group, album in enumerate(albums):
+            if album is not current and not (
+                    project.SetCurrentPhotoAlbum(album) and
+                    self._pm().SaveProject()):
+                raise AdapterError("Resolve did not open the album %s." %
+                                   run.albums[group])
+            current = album
+            self._queue_one_album(project, album, run, group)
+        run.started = self._wall()
+        run.last_read = self._clock()
+        run.limit = photo_logic.photo_time_limit(len(run.photos))
+        if not project.StartRendering(list(run.jobs)):
+            raise AdapterError("Resolve did not start the album render job%s."
+                               % ("s" if len(run.jobs) > 1 else ""))
+        self._album_running = run
+
+    def _queue_one_album(self, project, album, run, group):
+        """Add album ``group``'s render job (its album is current)."""
         self._open_page("deliver")
         current = project.GetCurrentPhotoAlbum()
         if current is None or current.GetUniqueId() != album.GetUniqueId():
             raise AdapterError("Resolve does not show the album %s on the "
-                               "Deliver page." % run.album)
+                               "Deliver page." % run.albums[group])
         resolve = self._resolve
         if not project.SetPhotoRenderSettings({
                 "TargetDir": run.folder,
-                "CustomName": photo_logic.custom_name(run.stamp),
+                "CustomName": photo_logic.custom_name(run.stamp, group),
                 "UsePhotoAlbumName": False,
                 "Format": resolve.PHOTO_FORMAT_PNG, "BitDepth": 16,
                 "ScaleMode": resolve.PHOTO_SCALE_ORIGINAL}):
@@ -2736,16 +2967,11 @@ class ResolveAdapter:
         if not job:
             raise AdapterError("Resolve did not add the album render job.")
         self._own_jobs.add(job)
-        run.job = job
-        problem = self._album_job_problem(project, run)
+        run.jobs.append(job)
+        run.job = run.jobs[0]
+        problem = self._album_job_problem(project, run, group)
         if problem:
             raise AdapterError(problem + ".")
-        run.started = self._wall()
-        run.last_read = self._clock()
-        run.limit = photo_logic.photo_time_limit(len(run.photos))
-        if not project.StartRendering([job]):
-            raise AdapterError("Resolve did not start the album render job.")
-        self._album_running = run
 
     def _photo_color_file(self, project, items, lut, run=None):
         """Give each photo the color file on node 1 unless it has one.
@@ -2860,15 +3086,19 @@ class ResolveAdapter:
             self._say(note[:1].upper() + note[1:] + ".", "warning")
         return notes
 
-    def _album_job_problem(self, project, run):
-        """Return why the new album job is not as sent, or None."""
+    def _album_job_problem(self, project, run, group=0):
+        """Return why album ``group``'s new job is not as sent, or None."""
+        job = run.jobs[group] if run.jobs else run.job
+        album = run.albums[group] if run.albums else run.album
+        photos = sum(1 for g in run.groups if g == group) if run.groups \
+            else len(run.photos)
         found = [j for j in (project.GetRenderJobList() or [])
-                 if isinstance(j, dict) and j.get("JobId") == run.job]
+                 if isinstance(j, dict) and j.get("JobId") == job]
         if len(found) != 1:
-            return "Resolve does not list the render job %s" % run.job
+            return "Resolve does not list the render job %s" % job
         info = found[0]
-        for key, wanted in (("PhotoAlbumName", run.album),
-                            ("PhotoCount", len(run.photos)),
+        for key, wanted in (("PhotoAlbumName", album),
+                            ("PhotoCount", photos),
                             ("PhotoFormat", "PNG")):
             if info.get(key) != wanted:
                 return "the render job reads %s %s, not %s" % (
@@ -2897,23 +3127,32 @@ class ResolveAdapter:
             min(max(0.0, now - run.last_read), photo_logic.READ_GAP_SECONDS)
         run.last_read = now
         run.elapsed += gap
-        status = project.GetRenderJobStatus(run.job) or {}
-        state = status.get("JobStatus") or ""
-        try:
-            percent = int(status.get("CompletionPercentage") or 0)
-        except (TypeError, ValueError):
-            percent = 0
-        if not status:
-            return self._album_end(run, False, "Resolve no longer lists the "
-                                   "render job %s" % run.job)
-        if state == "Complete":
+        # 0.4.12: one job per album; the run ends once every job has.
+        reads = []
+        for job in run.jobs or [run.job]:
+            status = project.GetRenderJobStatus(job) or {}
+            if not status:
+                return self._album_end(run, False, "Resolve no longer lists "
+                                       "the render job %s" % job)
+            try:
+                percent = int(status.get("CompletionPercentage") or 0)
+            except (TypeError, ValueError):
+                percent = 0
+            reads.append((status.get("JobStatus") or "", percent,
+                          status.get("Error")))
+        if all(s == "Complete" for s, _, _ in reads):
             return self._album_end(run, True, None)
-        if state in FAILED_STATES:
-            error = status.get("Error")
+        open_ = [r for r in reads if r[0] != "Complete" and
+                 r[0] not in FAILED_STATES]
+        if not open_:
+            state, _, error = next(r for r in reads if r[0] in FAILED_STATES)
             return self._album_end(run, False, "the render job reads %s%s" % (
                 state, ": %s" % error if error else ""))
-        if (state, percent) != run.seen:
-            run.seen, run.quiet = (state, percent), 0.0
+        state = open_[0][0]
+        percent = sum(p for _, p, _ in reads) // len(reads)
+        seen = tuple((s, p) for s, p, _ in reads)
+        if seen != run.seen:
+            run.seen, run.quiet = seen, 0.0
         else:
             run.quiet += gap
         if percent > 0 and not run.moved:
@@ -2970,9 +3209,9 @@ class ResolveAdapter:
         notes = "".join(" %s." % (n[:1].upper() + n[1:]) for n in run.notes)
         if complete and not bad:
             self._say("Files written and checked: %s." % listed, "good")
-            text = "Photos exported: %d PNG file%s in %s from the album " \
-                "%s.%s" % (len(good), "" if len(good) == 1 else "s",
-                           run.folder, run.album, notes)
+            text = "Photos exported: %d PNG file%s in %s from the %s.%s" % (
+                len(good), "" if len(good) == 1 else "s", run.folder,
+                run.album_text(), notes)
             run.final = RenderProgress("Complete", 100, True, False, text)
             self._say(text, "good")
             return run.final
@@ -3043,12 +3282,17 @@ class ResolveAdapter:
             project = self._project()
             if project.IsRenderingInProgress():
                 return False
-            status = project.GetRenderJobStatus(run.job) or {}
+            states = []
+            for job in run.jobs or [run.job]:
+                status = project.GetRenderJobStatus(job) or {}
+                state = status.get("JobStatus") or ""
+                if status and state != "Complete" and \
+                        state not in FAILED_STATES:
+                    return False
+                states.append(state)
         except Exception:  # noqa: BLE001 - unknown: keep refusing
             return False
-        state = status.get("JobStatus") or ""
-        if status and state != "Complete" and state not in FAILED_STATES:
-            return False
+        state = ", ".join(s for s in states if s)
         self._album_running = None
         self._say("The earlier photo export has ended in Resolve (%s); the "
                   "app no longer waits for it." % (
@@ -3211,7 +3455,8 @@ class ResolveAdapter:
                         # can go (a render call with an album current
                         # crashed DRS once).
                         if getattr(run.final, "done", False):
-                            self._remove_finished_job(project, run.job)
+                            for job in run.jobs or [run.job]:
+                                self._remove_finished_job(project, job)
                     else:
                         back = " Resolve did not switch back to your " \
                             "timeline %s; open it from the Media Pool." % \

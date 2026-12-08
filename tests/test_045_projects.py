@@ -48,8 +48,17 @@ class AdapterCase(unittest.TestCase):
     def listed(self):
         return list(self.manager.projects)
 
+    def dates(self):
+        """Each listed project's creationDate, as the list gives them."""
+        return {n: p.created for n, p in self.manager.projects.items()}
+
     def delete(self, names, folder="", forget=None):
-        return self.adapter.delete_projects(list(names), folder, forget or {})
+        # Changed on purpose in 0.4.12: the listed dates go too.
+        return self.adapter.delete_projects(list(names), folder,
+                                            forget or {}, self.dates())
+
+    def open(self, name, folder=""):
+        return self.adapter.open_project(name, folder, self.dates())
 
     def deleted_names(self):
         return [c[2][0] for c in calls_named(self.resolve, "ProjectManager",
@@ -284,7 +293,7 @@ class DeleteTests(AdapterCase):
 
 class OpenTests(AdapterCase):
     def test_opens_the_named_project_after_saving_the_open_one(self):
-        self.assertEqual(self.adapter.open_project("Beach Day", ""),
+        self.assertEqual(self.open("Beach Day"),
                          "Beach Day")
         self.assertIs(self.manager.current, self.b)
         names = [c[1] for c in change_calls(self.resolve)]
@@ -294,7 +303,7 @@ class OpenTests(AdapterCase):
         unsaved = self.resolve.add_unsaved_project()
         unsaved.media_pool.CreateEmptyTimeline("Timeline 1")
         with self.assertRaises(AdapterError) as caught:
-            self.adapter.open_project("Beach Day", "")
+            self.open("Beach Day")
         self.assertIn("never been saved", str(caught.exception))
         self.assertEqual(calls_named(self.resolve, "ProjectManager",
                                      "LoadProject"), [])
@@ -302,23 +311,23 @@ class OpenTests(AdapterCase):
 
     def test_a_name_not_in_the_folder_is_refused(self):
         with self.assertRaises(AdapterError):
-            self.adapter.open_project("Beach Day ", "")
+            self.open("Beach Day ")
         self.assertEqual(change_calls(self.resolve), [])
 
     def test_refused_while_rendering_or_after_a_folder_change(self):
         self.resolve.rendering_elsewhere = True
         with self.assertRaises(AdapterError):
-            self.adapter.open_project("Beach Day", "")
+            self.open("Beach Day")
         self.resolve.rendering_elsewhere = False
         self.manager.folder = "Trips"
         with self.assertRaises(AdapterError):
-            self.adapter.open_project("Beach Day", "")
+            self.open("Beach Day")
         self.assertEqual(change_calls(self.resolve), [])
 
     def test_a_load_that_does_not_switch_is_an_error(self):
         self.resolve.failures["ProjectManager.LoadProject"] = None
         with self.assertRaises(AdapterError) as caught:
-            self.adapter.open_project("Beach Day", "")
+            self.open("Beach Day")
         self.assertIn("did not open", str(caught.exception))
 
 
@@ -534,8 +543,11 @@ class ControllerTests(ControllerCase):
                                                "folder": "Trips"}
         settings.ticks_by_project["here"] = {"builtins": ["Push"],
                                              "extra": []}
-        settings.project_names["here"] = {"name": "Beach Day",
-                                          "folder": ""}
+        # Changed on purpose in 0.4.12: only a record with the listed
+        # creationDate is that project's (test_0412_fixes).
+        settings.project_names["here"] = {
+            "name": "Beach Day", "folder": "",
+            "created": self.manager.projects["Beach Day"].created}
         ok, error = self.act("delete_projects", names=["Beach Day"],
                              version=shown["version"])
         self.assertTrue(ok, error)
@@ -552,8 +564,10 @@ class ControllerTests(ControllerCase):
         self.assertNotIn(key, self.c.settings.project_names)
         self.act("set_transition", name="Cross Dissolve", on=True)
         self.c.save_settings()
+        # Changed on purpose in 0.4.12: the creationDate is recorded too.
         self.assertEqual(self.c.settings.project_names.get(key),
-                         {"name": "Sample Trip", "folder": ""})
+                         {"name": "Sample Trip", "folder": "",
+                          "created": self.manager.current.created})
         self.c.settings.project_names["stray"] = {"name": "X", "folder": ""}
         self.c.save_settings()
         self.assertNotIn("stray", self.c.settings.project_names)

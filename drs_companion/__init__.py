@@ -9,4 +9,4 @@ The package is split so decisions can be tested without Resolve:
   not define.
 """
 
-__version__ = "0.4.11"
+__version__ = "0.4.16"

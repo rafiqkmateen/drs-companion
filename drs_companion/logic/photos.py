@@ -44,14 +44,45 @@ def export_album_name(stamp, taken):
     return _unique("%s %s" % (EXPORT_ALBUM_STEM, stamp), set(taken))
 
 
-def custom_name(stamp):
-    """Return Resolve's CustomName: the photo's own name, then the stamp."""
-    return "%%{Source Name} DRS %s" % stamp
+def _group_suffix(group):
+    return "" if not group else " (%d)" % (group + 1)
 
 
-def output_name(photo_name, stamp):
+def custom_name(stamp, group=0):
+    """Return Resolve's CustomName: the photo's own name, then the stamp.
+
+    Album job ``group`` past the first (see stem_groups) ends " (2)",
+    " (3)" and so on.
+    """
+    return "%%{Source Name} DRS %s%s" % (stamp, _group_suffix(group))
+
+
+def output_name(photo_name, stamp, group=0):
     """Return the file Resolve writes for ``photo_name`` (21.2.0.6)."""
-    return "%s DRS %s.png" % (os.path.splitext(str(photo_name))[0], stamp)
+    return "%s DRS %s%s.png" % (os.path.splitext(str(photo_name))[0], stamp,
+                                _group_suffix(group))
+
+
+def stem_groups(names):
+    """Return each photo's album job number (0 first) for ``names``.
+
+    Seen on DRS 21.2.1.7 (2026-12-07): in one album job, photos with the
+    same name but another file type (a.jpg, a.tif) are written to the same
+    file, so the last replaces the others. Each photo goes into the first
+    job that has no photo of its name yet (case ignored).
+    """
+    groups, taken = [], []
+    for name in names:
+        stem = os.path.splitext(str(name))[0].casefold()
+        for index, stems in enumerate(taken):
+            if stem not in stems:
+                break
+        else:
+            index = len(taken)
+            taken.append(set())
+        taken[index].add(stem)
+        groups.append(index)
+    return groups
 
 
 def album_limits(moved, limit):

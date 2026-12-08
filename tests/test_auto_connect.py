@@ -323,7 +323,8 @@ class TasklistTests(unittest.TestCase):
         def runner(cmd, **kwargs):
             return subprocess.CompletedProcess(cmd, 0, "Resolve.exe 1 x", "")
         if connection.sys.platform == "win32":
-            self.assertTrue(connection.resolve_running(runner))
+            self.assertTrue(connection.resolve_running(
+                runner, copies=lambda: []))  # not this PC's
 
 
 if __name__ == "__main__":

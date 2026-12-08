@@ -392,7 +392,8 @@ class EndDrsTests(unittest.TestCase):
     def test_end_drs_runs_hidden_and_reports(self):
         with mock.patch.object(rescue.subprocess, "run") as run:
             run.return_value = mock.Mock(returncode=128)
-            ok, text = rescue.end_drs(env={"SystemRoot": r"C:\Win"})
+            ok, text = rescue.end_drs(env={"SystemRoot": r"C:\Win"},
+                                      copies=lambda: [])  # not this PC's
         self.assertFalse(ok)
         self.assertIn("not running", text)
         args, kwargs = run.call_args
@@ -402,7 +403,8 @@ class EndDrsTests(unittest.TestCase):
     def test_end_drs_that_cannot_start_says_so(self):
         with mock.patch.object(rescue.subprocess, "run",
                                side_effect=OSError("gone")):
-            self.assertEqual(rescue.end_drs(env={"SystemRoot": "C:\\W"}),
+            self.assertEqual(rescue.end_drs(env={"SystemRoot": "C:\\W"},
+                                            copies=lambda: []),
                              (False, "DRS could not be ended."))
 
 
@@ -905,13 +907,13 @@ class VersionTests(unittest.TestCase):
             return h.read()
 
     def test_version_is_current_everywhere(self):
-        # Changed on purpose in 0.4.11: the version moved on.
-        self.assertEqual(__version__, "0.4.11")
-        self.assertIn('#define AppVersion "0.4.11"',
+        # Changed on purpose in 0.4.16: the version moved on.
+        self.assertEqual(__version__, "0.4.16")
+        self.assertIn('#define AppVersion "0.4.16"',
                       self.read("installer", "DRS_Companion.iss"))
-        self.assertIn("DRS_Companion_Setup_0.4.11.exe",
+        self.assertIn("DRS_Companion_Setup_0.4.16.exe",
                       self.read("docs", "install-guide.md"))
-        self.assertIn("version: '0.4.11'",
+        self.assertIn("version: '0.4.16'",
                       self.read("drs_companion", "web", "static", "app.js"))
 
     def test_how_to_use_names_the_two_buttons(self):

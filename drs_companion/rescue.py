@@ -10,11 +10,18 @@ Companion side: ``Rescue`` starts it and sends a config line, then a
 heartbeat line every second, on the helper's stdin. Helper side:
 ``helper_main`` (run as ``python -I rescue.py``) answers the page on
 127.0.0.1 and exits when its stdin ends (Companion is gone).
+
+0.4.12: a real start's helper also writes a small record (its port, its
+token, Companion's port and process id) in the user's temp folder, and
+removes it when it exits. A new start that finds the one-copy lock held
+reads it (``take_over``): only when the helper says Companion has gone
+silent is the person asked, and on yes the helper closes that copy.
 """
 
 from __future__ import annotations
 
 import hmac
+import http.client
 import json
 import os
 import secrets
@@ -42,16 +49,30 @@ NOT_RUNNING = "DRS was not running, so nothing was ended."
 NOT_ENDED = "DRS could not be ended."
 CLOSED = "Companion was closed. DRS was left as it was."
 NOT_CLOSED = "Companion could not be closed."
+# The record a real start's helper writes for a later start (temp folder).
+RECORD_NAME = "DRSCompanionHelper_B0C9BE18.json"
+TAKE_OVER_WAIT = 10.0  # seconds the new start waits for the lock to free
+ASK_TAKE_OVER = ("DRS Companion is already open, but it has not answered for "
+                 "%d seconds, so DRS is probably stuck. Close that copy of "
+                 "Companion and start a new one? DRS is left as it is."
+                 % SILENT_SECONDS)
 
 
 # ----- the actions ---------------------------------------------------------
 
-def taskkill_command(env=None):
-    """Return the command that force-ends DRS (never its child tree)."""
+def taskkill_command(env=None, pids=None):
+    """Return the command that force-ends DRS (never its child tree).
+
+    ``pids``: end only these copies; None ends every Resolve.exe.
+    """
     env = os.environ if env is None else env
     root = env.get("SystemRoot") or "C:\\Windows"
-    return [os.path.join(root, "System32", "taskkill.exe"), "/F", "/IM",
-            "Resolve.exe"]
+    command = [os.path.join(root, "System32", "taskkill.exe"), "/F"]
+    if pids is None:
+        return command + ["/IM", "Resolve.exe"]
+    for pid in pids:
+        command += ["/PID", str(pid)]
+    return command
 
 
 def report_taskkill(code):
@@ -63,10 +84,23 @@ def report_taskkill(code):
     return False, NOT_ENDED
 
 
-def end_drs(env=None):
-    """End DRS with taskkill, hidden; return (ok, plain words)."""
+def end_drs(env=None, copies=None):
+    """End DRS with taskkill, hidden; return (ok, plain words).
+
+    DRS's crash report window is left open: the person sends or ignores it.
+    """
+    pids = None
     try:
-        done = subprocess.run(taskkill_command(env), stdin=subprocess.DEVNULL,
+        found = (copies or resolve_copies)()
+    except Exception:  # noqa: BLE001 - not known: as before, all of them
+        found = []
+    if any(report for _, report in found):
+        pids = [pid for pid, report in found if not report]
+        if not pids:
+            return False, NOT_RUNNING
+    try:
+        done = subprocess.run(taskkill_command(env, pids),
+                              stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL,
                               creationflags=NO_WINDOW, timeout=30)
@@ -110,63 +144,197 @@ class ProcessHandle:
             return False
 
 
+# ----- which Resolve.exe is which (read only)
+
+def command_line(handle):
+    """Read a process's command line from a query-limited handle."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Text(ctypes.Structure):
+        _fields_ = [("Length", wintypes.USHORT),
+                    ("MaximumLength", wintypes.USHORT),
+                    ("Buffer", ctypes.c_void_p)]
+
+    ntdll = ctypes.WinDLL("ntdll")
+    query = ntdll.NtQueryInformationProcess
+    query.argtypes = [wintypes.HANDLE, wintypes.ULONG, ctypes.c_void_p,
+                      wintypes.ULONG, ctypes.POINTER(wintypes.ULONG)]
+    query.restype = ctypes.c_long
+    size = wintypes.ULONG(0)
+    query(handle, 60, None, 0, ctypes.byref(size))  # 60: command line
+    if not 0 < size.value <= 1 << 20:
+        return None
+    buffer = ctypes.create_string_buffer(size.value)
+    if query(handle, 60, buffer, size.value, ctypes.byref(size)) != 0:
+        return None
+    text = Text.from_buffer(buffer)
+    if not text.Buffer:
+        return ""
+    return ctypes.wstring_at(text.Buffer, text.Length // 2)
+
+
+def first_argument(line):
+    """The first argument of a command line, in small letters ("" if none)."""
+    text = (line or "").strip()
+    if text.startswith('"'):
+        end = text.find('"', 1)
+        rest = text[end + 1:] if end > 0 else ""
+    else:
+        parts = text.split(None, 1)
+        rest = parts[1] if len(parts) > 1 else ""
+    words = rest.split()
+    return words[0].lower() if words else ""
+
+
+def is_crash_report(line):
+    """True for DRS's crash report window: Resolve.exe -reportCrash ...
+
+    Seen on 21.2.1 on 2026-12-07 after DRS crashed while closing. It is not
+    DRS, and Companion never ends it: the person chooses Send or Ignore.
+    """
+    return first_argument(line) == "-reportcrash"
+
+
+def _drs_windows():
+    """(window, is crash report) for each visible titled Resolve.exe one."""
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL,
+                                     wintypes.DWORD]
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    seen = []
+
+    def kind(pid):
+        """None: not Resolve.exe; else whether it is the crash report."""
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return None
+        try:
+            size = wintypes.DWORD(520)
+            buffer = ctypes.create_unicode_buffer(520)
+            if not kernel32.QueryFullProcessImageNameW(
+                    handle, 0, buffer, ctypes.byref(size)):
+                return None
+            if os.path.basename(buffer.value).lower() != "resolve.exe":
+                return None
+            try:
+                return is_crash_report(command_line(handle))
+            except Exception:  # noqa: BLE001 - unreadable: it is DRS
+                return False
+        finally:
+            kernel32.CloseHandle(handle)
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        if user32.IsWindowVisible(hwnd) and \
+                user32.GetWindowTextLengthW(hwnd) > 0:
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            report = kind(pid.value)
+            if report is not None:
+                seen.append((hwnd, report))
+        return True
+    user32.EnumWindows(each, 0)
+    return seen
+
+
+def resolve_copies():
+    """(pid, is crash report) for every running Resolve.exe."""
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD),
+                    ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t),
+                    ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long),
+                    ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", ctypes.c_wchar * 260)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL,
+                                   wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    kernel.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    snapshot = kernel.CreateToolhelp32Snapshot(0x2, 0)  # processes
+    if not snapshot or snapshot == wintypes.HANDLE(-1).value:
+        raise OSError("no process snapshot")
+    pids = []
+    try:
+        entry = Entry()
+        entry.dwSize = ctypes.sizeof(Entry)
+        more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            if entry.szExeFile.lower() == "resolve.exe":
+                pids.append(entry.th32ProcessID)
+            more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(snapshot)
+    found = []
+    for pid in pids:
+        report = False
+        handle = kernel.OpenProcess(0x1000, False, pid)  # query limited
+        if handle:
+            try:
+                report = is_crash_report(command_line(handle))
+            except Exception:  # noqa: BLE001 - unreadable: it is DRS
+                report = False
+            finally:
+                kernel.CloseHandle(handle)
+        found.append((pid, report))
+    return found
+
+
+def drs_crash_report_open():
+    """True when DRS's only window is its crash report (never raises)."""
+    try:
+        seen = _drs_windows()
+    except Exception:  # noqa: BLE001 - not known
+        return False
+    return bool(seen) and all(report for _, report in seen)
+
+
 # ----- is DRS's window answering? (read only)
 
 def drs_window_responsive(timeout_ms=500):
     """Return whether DRS's own window answers Windows: True, False or None.
 
-    Looks at the visible top-level windows of Resolve.exe and asks each one
-    a do-nothing message that gives up after ``timeout_ms`` (and at once
-    for a window Windows already counts as hung). True when one answers;
-    False when DRS has windows and none answers; None when it cannot be
-    told (not Windows, no DRS window, any trouble). Reads only.
+    Looks at the visible top-level windows of Resolve.exe (not its crash
+    report) and asks each one a do-nothing message that gives up after
+    ``timeout_ms`` (and at once for a window Windows already counts as
+    hung). True when one answers; False when DRS has windows and none
+    answers; None when it cannot be told (not Windows, no DRS window, any
+    trouble). Reads only.
     """
-    if sys.platform != "win32":
-        return None
     try:
+        seen = [hwnd for hwnd, report in _drs_windows() if not report]
+        if not seen:
+            return None
         import ctypes
         from ctypes import wintypes
         user32 = ctypes.WinDLL("user32", use_last_error=True)
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.OpenProcess.restype = wintypes.HANDLE
-        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL,
-                                         wintypes.DWORD]
-        kernel32.QueryFullProcessImageNameW.argtypes = [
-            wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
-            ctypes.POINTER(wintypes.DWORD)]
-        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
         user32.SendMessageTimeoutW.argtypes = [
             wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
             wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
         user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
-        seen = []
-
-        def is_resolve(pid):
-            handle = kernel32.OpenProcess(0x1000, False, pid)
-            if not handle:
-                return False
-            try:
-                size = wintypes.DWORD(520)
-                buffer = ctypes.create_unicode_buffer(520)
-                if not kernel32.QueryFullProcessImageNameW(
-                        handle, 0, buffer, ctypes.byref(size)):
-                    return False
-                return os.path.basename(buffer.value).lower() == "resolve.exe"
-            finally:
-                kernel32.CloseHandle(handle)
-
-        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-        def each(hwnd, _):
-            if user32.IsWindowVisible(hwnd) and \
-                    user32.GetWindowTextLengthW(hwnd) > 0:
-                pid = wintypes.DWORD()
-                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                if is_resolve(pid.value):
-                    seen.append(hwnd)
-            return True
-        user32.EnumWindows(each, 0)
-        if not seen:
-            return None
         answer = ctypes.c_size_t()
         for hwnd in seen:  # WM_NULL, SMTO_ABORTIFHUNG | SMTO_BLOCK
             if user32.SendMessageTimeoutW(hwnd, 0, 0, 0, 0x0002 | 0x0001,
@@ -188,7 +356,8 @@ class RescueServer(ThreadingHTTPServer):
 
     def __init__(self, token, companion_port, end_drs, close_companion,
                  silent=SILENT_SECONDS, clock=time.monotonic,
-                 handler_timeout=HANDLER_TIMEOUT, window_probe=None):
+                 handler_timeout=HANDLER_TIMEOUT, window_probe=None,
+                 crash_probe=None):
         """Bind 127.0.0.1 on a free port."""
         super().__init__(("127.0.0.1", 0), RescueHandler)
         self.token = token
@@ -197,6 +366,7 @@ class RescueServer(ThreadingHTTPServer):
         self.end_drs = end_drs
         self.close_companion = close_companion
         self.window_probe = window_probe or drs_window_responsive
+        self.crash_probe = crash_probe or drs_crash_report_open
         self.silent = silent
         self.clock = clock
         self.handler_timeout = handler_timeout
@@ -297,7 +467,16 @@ class RescueHandler(BaseHTTPRequestHandler):
                 busy = server.window_probe() is True
             except Exception:  # noqa: BLE001 - not known: not busy
                 busy = False
-            self._send(200, {"ok": True, "busy": busy, "text": "ok"}, origin)
+            try:
+                crashed = server.crash_probe() is True
+            except Exception:  # noqa: BLE001 - not known: not crashed
+                crashed = False
+            self._send(200, {"ok": True, "busy": busy and not crashed,
+                             "crashed": crashed, "text": "ok"}, origin)
+            return
+        if do == "silent":  # a question only (a new start asks it)
+            self._send(200, {"ok": True, "silent": server.is_silent(),
+                             "text": "ok"}, origin)
             return
         if do not in ANSWERING:
             self._send(400, {"ok": False, "text": "Refused."}, origin)
@@ -330,7 +509,9 @@ def helper_main(stdin=None, stdout=None):
         pid, port = int(config["pid"]), int(config["port"])
         token = str(config["token"])
         silent = float(config.get("silent", SILENT_SECONDS))
-        if len(token) < 16 or not 0 < port < 65536 or silent <= 0:
+        record = config.get("record")
+        if len(token) < 16 or not 0 < port < 65536 or silent <= 0 or \
+                not (record is None or isinstance(record, str)):
             raise ValueError
     except (ValueError, KeyError, TypeError, UnicodeDecodeError):
         return 2
@@ -341,12 +522,134 @@ def helper_main(stdin=None, stdout=None):
     try:
         stdout.write(b"%d\n" % server.port)
         stdout.flush()
+        if record:
+            _write_record(record, {"helper_port": server.port,
+                                   "token": token, "companion_port": port,
+                                   "companion_pid": pid})
         while stdin.readline():
             server.beat()
     except (OSError, ValueError):
         pass
     server.stop()
+    if record:
+        _remove_record(record, token)
     return 0
+
+
+# ----- the record a later start reads ---------------------------------------
+
+def record_path(folder=None):
+    """Return where a real start's helper writes its record."""
+    return os.path.join(folder or tempfile.gettempdir(), RECORD_NAME)
+
+
+def _write_record(path, data):
+    """Write the record whole (a new file, then replace); never raises."""
+    temp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        with open(temp, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        os.replace(temp, path)
+    except OSError:
+        try:
+            os.remove(temp)
+        except OSError:
+            pass
+
+
+def _remove_record(path, token):
+    """Remove the record only while it is still this helper's own."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return
+    if isinstance(data, dict) and data.get("token") == token:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def _read_record(path):
+    """Return (helper port, token, Companion port) from a record, or None."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    port, token = data.get("helper_port"), data.get("token")
+    companion = data.get("companion_port")
+    if type(port) is not int or type(companion) is not int or \
+            not 0 < port < 65536 or not 0 < companion < 65536 or \
+            not isinstance(token, str) or len(token) < 16:
+        return None
+    return port, token, companion
+
+
+def ask_helper(port, token, companion_port, do, timeout=5.0):
+    """Send one request to a helper as Companion's page does.
+
+    Returns the reply (a dict) for status 200, else None (never raises).
+    """
+    body = json.dumps({"token": token, "do": do}).encode("utf-8")
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.putrequest("POST", "/", skip_host=True,
+                        skip_accept_encoding=True)
+        conn.putheader("Host", "127.0.0.1:%d" % port)
+        conn.putheader("Origin", "http://127.0.0.1:%d" % companion_port)
+        conn.putheader("Content-Type", "text/plain;charset=UTF-8")
+        conn.putheader("Content-Length", str(len(body)))
+        conn.endheaders()
+        conn.send(body)
+        reply = conn.getresponse()
+        data = reply.read(4 * MAX_BODY)
+        if reply.status != 200:
+            return None
+        answer = json.loads(data.decode("utf-8"))
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    finally:
+        conn.close()
+    return answer if isinstance(answer, dict) else None
+
+
+def take_over(record, ask, lock, wait=TAKE_OVER_WAIT, clock=time.monotonic,
+              sleep=time.sleep):
+    """Let a new start replace a running copy that has gone silent.
+
+    Called only when the one-copy lock is held. The running copy's helper
+    (found by ``record``) is asked whether Companion is silent; only then
+    is the person asked (``ask(text)`` -> True for yes). On yes the helper
+    closes that copy (it checks the silence again first), and ``lock`` is
+    tried until it is taken or ``wait`` seconds pass. Returns "started"
+    (the lock is now held), "declined" (the person said no) or None (no
+    helper, unreadable record, a copy that answers, or any doubt): then
+    the start says Companion is already running, as before.
+    """
+    found = _read_record(record)
+    if found is None:
+        return None
+    port, token, companion = found
+    answer = ask_helper(port, token, companion, "silent")
+    if not answer or answer.get("silent") is not True:
+        return None
+    if not ask(ASK_TAKE_OVER):
+        return "declined"
+    closed = ask_helper(port, token, companion, "close_companion",
+                        timeout=15.0)
+    if not closed or closed.get("ok") is not True:
+        return None
+    end = clock() + wait
+    while True:
+        if lock():
+            return "started"
+        if clock() >= end:
+            return None
+        sleep(0.2)
 
 
 # ----- Companion side --------------------------------------------------------
@@ -355,12 +658,14 @@ class Rescue:
     """Starts the helper and keeps it fed; never stops or stalls Companion."""
 
     def __init__(self, companion_port, pid=None, python=None, script=None,
-                 popen=None, silent=None, beat=BEAT_SECONDS):
+                 popen=None, silent=None, beat=BEAT_SECONDS, record=None):
         """Set up; ``start`` launches it.
 
         ``silent`` and ``beat`` are for tests: ``beat`` None sends the
-        config line and no heartbeat.
+        config line and no heartbeat. ``record`` is where the helper
+        writes its record (None: no record; the real start names one).
         """
+        self.record = record
         self.companion_port = companion_port
         self.pid = os.getpid() if pid is None else pid
         self.python = python or sys.executable
@@ -405,6 +710,8 @@ class Rescue:
                   "token": self.token}
         if self.silent is not None:
             config["silent"] = self.silent
+        if self.record is not None:
+            config["record"] = self.record
         try:
             self._write(json.dumps(config).encode("utf-8") + b"\n")
             while not self._stop.wait(self.beat or 3600):
@@ -447,8 +754,11 @@ class Rescue:
 
 
 def start_rescue(companion_port):
-    """Start the real helper for Companion's server on ``companion_port``."""
-    return Rescue(companion_port).start()
+    """Start the real helper for Companion's server on ``companion_port``.
+
+    Only this real start names the record a later start reads.
+    """
+    return Rescue(companion_port, record=record_path()).start()
 
 
 if __name__ == "__main__":

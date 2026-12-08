@@ -81,10 +81,25 @@ The top bar shows Companion's version number beside its name. **Help** opens a s
 Only one Companion runs at a time. Starting it again while it runs shows "DRS Companion is already
 running." After you close its window, Companion stops within a few seconds, so wait a moment
 before starting it again. If you closed its window while DRS was rendering, Companion keeps
-running until the render ends and then closes by itself; start it again after that. If you
-closed its window while DRS was stuck (not answering), Companion cannot stop until DRS answers
-or ends: if the message keeps coming back, close DRS (if it does not close, end **DaVinci
-Resolve** in Task Manager), wait a few seconds, then start Companion again.
+running until the render ends and then closes by itself; start it again after that.
+
+**When a stuck copy blocks a start.** If you closed Companion's window while DRS was stuck (not
+answering), that copy cannot stop by itself. Start Companion again: once the old copy has not
+answered for 25 seconds, a box says "DRS Companion is already open, but it has not answered for
+25 seconds, so DRS is probably stuck. Close that copy of Companion and start a new one? DRS is
+left as it is."
+
+- **Yes** closes the old copy and starts a new one. The picks and cut list the old copy held are
+  gone; DRS is not touched. If the old copy was exporting, Companion does not check those files:
+  look in the folder yourself. If DRS is still stuck, see **Not responding** under
+  [If something goes wrong](#if-something-goes-wrong).
+- **No** starts nothing and leaves the old copy as it is.
+
+The box can also come while DRS is only playing a timeline, because Companion does not answer
+then: press **No** and pause playback. In the first 25 seconds you get "DRS Companion is already
+running." instead, so wait a little and start it again. If that message keeps coming back, close
+DRS (if it does not close, end **DaVinci Resolve** in Task Manager), wait a few seconds, then
+start Companion again.
 
 While Companion builds, renders, plans cuts or exports photos, it keeps the PC from going to
 sleep (the screen may still turn off). Closing a laptop's lid can still put it to sleep, as set
@@ -125,7 +140,7 @@ side, so it never delays Companion's start or close; without the internet nothin
 top bar shows **Version ... is out: see what is new** beside the version number. It opens the
 DRS Companion download page in your browser. Nothing is downloaded or installed by itself: to
 update, download the new setup file and run it (this version's is
-`DRS_Companion_Setup_0.4.11.exe`).
+`DRS_Companion_Setup_0.4.16.exe`).
 
 To switch the check off, press **Help** and clear **Check online for a newer Companion each time
 it starts**. Companion then never asks, and the notice is hidden. Select the box again to switch
@@ -165,8 +180,8 @@ Companion does not close DRS in these cases:
 **Close DRS** is also off while Companion is working. If DRS has not closed after 60 seconds,
 Companion says so; DRS may be showing its own message. If DRS is still running a minute after
 Companion asked it to close, Companion ends the DRS program the same way **End DRS** does (the
-open project was saved first) and says so; this also clears the crash reporter that DRS leaves
-behind after a crash. **Close Companion** still works throughout.
+open project was saved first) and says so. A crash report window that DRS opened is left open
+for you to answer. **Close Companion** still works throughout.
 
 New in 0.4.7: Companion lets go of DRS before asking it to close. If DRS crashes while closing,
 Companion ends it after a few seconds instead of a minute. This is not proven to stop the crash.
@@ -189,16 +204,29 @@ own project list shows; projects inside other folders are not listed). The open 
   saved, it is not deleted; if it was closed but DRS did not delete it, its picks and cut list
   stay. A project of the same name opened from another project folder is left open. Projects
   not selected are never closed or changed.
-- Companion forgets its own notes (selected transitions) for a deleted project. For projects from
-  before version 0.4.5 a few unused lines may stay in its settings.
+- Companion forgets its own notes (selected transitions) for a deleted project only when it is
+  sure they belong to that very project. Otherwise they stay, as a few unused lines in its
+  settings: for example for notes saved before version 0.4.12 about a project not opened since.
 - Afterwards the list is read again. Any project that was not deleted is named, with the reason.
+
+**Delete** and **Open** act only on the project you saw in the list. Before changing anything,
+Companion checks that DRS still gives that name the same creation date. If it does not (for
+example DRS now shows another project folder of the same name, holding a project of the same
+name), it says "Companion could not confirm that ... in DRS is the project that was listed" and
+nothing is deleted or opened. Press **Projects** again.
+
+If DRS gives no project dates, Companion refuses **Delete** and **Open** and says "DRS did not
+give its projects' creation dates ...": delete or open the project in DRS instead. This was tried
+only on DRS 21.2.1, which does give the dates.
 
 Companion deletes nothing in these cases:
 - DRS is rendering, building or exporting photos (**Projects** is off while Companion works)
 - DRS's project folder changed since the list was shown (open **Projects** again)
-- a selected project is no longer in the folder (it is named, the others are deleted)
+- any selected project cannot be confirmed as the one listed (see above): none are deleted
 - DRS's blank, never-saved Untitled Project is open and a saved project also called Untitled
   Project is selected: open another project in DRS first (the question says so)
+
+A selected project that is no longer in the folder is named, and the others are deleted.
 
 Blackmagic Cloud and shared network projects have not been checked.
 
@@ -413,13 +441,19 @@ photo is selected.
 ### What the export does
 - Makes a new album named `DRS Companion export` with the date and time, holding only the selected
   photos. Every export makes a new one, and it stays in the project.
+- Photos with the same name, such as `a.dng` and `a.tif` or two `a.jpg` from different folders,
+  cannot share one album's render: DRS would write them to one file. Companion then makes one
+  more album for each repeat of a name (the album's name ends " (2)", " (3)" and so on) and
+  renders all the albums together. See the file names below.
 - Saves the project.
 - Puts the color file chosen on the **Photos** tab on each selected raw photo that has none,
   whatever color file you chose for video. A PNG or JPG photo gets no color file (it is a
   finished picture already); TIFF, HEIC and other photo files are treated as raw. A photo with a
   different color file keeps it, is exported as it is, and is named in the result; so is a PNG or
   JPG that already has one (it is left as it is).
-- Renders 16-bit PNG files at original size, named `<photo name> DRS <date> <time>.png`.
+- Renders 16-bit PNG files at original size, named `<photo name> DRS <date> <time>.png`. For
+  photos with the same name, the first gets that name, the second ends
+  `<photo name> DRS <date> <time> (2).png`, the third ` (3).png`, so none replaces another.
   Companion sends these settings itself. It does not use your render presets, which DRS cannot
   load for an album.
 - Afterwards, opens the Edit page first, then makes your timeline current again, so its In and
@@ -445,7 +479,8 @@ shows them.
 - a selected photo belongs to another project than the one now open
 - a selected photo is no longer in the Media Pool (Companion finds each photo by the id it read
   when it listed it, never by name). Press **Refresh** to list the photos again
-- two selected photos would get the same file name, or a file of that name is already there
+- a file with one of the new names is already there, or (rare) two selected photos would still
+  get the same file name
 
 ### Photo export messages
 
@@ -458,17 +493,23 @@ shows them.
 | "Render unknown: The render could not be checked" | Companion lost track of a render while DRS carried on. Wait; **Export selected photos** says "still rendering" until DRS has ended, then works again. Companion does not check the file DRS finishes, so look in the folder |
 | "the render job reads Failed" (or Cancelled), or "no longer lists the render job" | DRS ended or dropped the job. The message names any good files and any photos that now carry the color file |
 | "Resolve says the job is complete, but not every file is good" | The message says which files are wrong and why |
-| "Nothing was exported: ... The new album ... was left in the project" | It failed before rendering. The message gives the reason and any photos that now carry the color file. If DRS is left on the Photo or Deliver page, open the Edit page |
+| "Nothing was exported: ... The new album ... was left in the project" (or "The new albums ... were left") | It failed before rendering. The message gives the reason and any photos that now carry the color file. If DRS is left on the Photo or Deliver page, open the Edit page |
 
 Companion does not retry. Check DRS's render queue, then press **Export selected photos** again; it
 uses a new album and new file names.
 
 ## Known limits
-- Each photo export leaves its `DRS Companion export` album in the project. Its render job is
-  removed from DRS's render queue once it has finished and your timeline is current again; a
-  job that failed, was stopped, or comes from before Companion was restarted stays.
-- In the Projects list, two DRS project folders with the same name at different places are not
-  told apart.
+- Each photo export leaves its `DRS Companion export` album (or albums) in the project. Its
+  render jobs are removed from DRS's render queue once the export has finished and your timeline
+  is current again; the jobs of an export that failed, was stopped, or comes from before
+  Companion was restarted stay.
+- Two DRS project folders with the same name at different places look alike. **Delete** and
+  **Open** check each project's creation date, but a copy made by exporting and importing a
+  project that was never changed can carry the same date as the original. With projects of the
+  same name in two folders, deleting one can also, in a rare case, forget the transitions
+  selected for the other.
+- If DRS gives no project creation dates, **Delete** and **Open** in the Projects list are
+  refused; do them in DRS instead. Only DRS 21.2.1 was tried.
 - "Render unknown" means Companion could not check a render (video, still or photo export). DRS
   may still finish it, and Companion does not check that file. Look in the folder and the render
   queue.
@@ -495,7 +536,10 @@ uses a new album and new file names.
 | "DaVinci Resolve is running but has not answered Companion for 3 minutes" | Check that External scripting is set to Local in DRS (Preferences > System > General), then press **Refresh** |
 | "DaVinci Resolve has closed." | Press **Launch DRS** to open it again; Companion connects by itself. This also shows when DRS closes or ends while Companion was waiting for it to answer |
 | "DaVinci Resolve is not open." | Press **Launch DRS**, or open DRS yourself; Companion connects by itself |
-| "DRS Companion is already running." | Companion is already open: look for it on the taskbar. If you have just closed its window, wait a few seconds; if you closed it during a render, wait until the render ends. Then start it again. If it keeps saying this, DRS may be stuck: close DRS (if it does not close, end **DaVinci Resolve** in Task Manager), wait a few seconds, then start Companion again |
+| "DRS Companion is already running." | Companion is already open: look for it on the taskbar. If you have just closed its window, wait a few seconds; if you closed it during a render, wait until the render ends. Then start it again. If DRS is stuck, wait half a minute and start Companion again: it then offers to close the stuck copy. If it keeps saying this, close DRS (if it does not close, end **DaVinci Resolve** in Task Manager), wait a few seconds, then start Companion again |
+| A box: "DRS Companion is already open, but it has not answered for 25 seconds ..." | Press **Yes** to close that copy and start a new one (DRS is left as it is). Press **No** if DRS is only playing a timeline, then pause it |
+| "Companion could not confirm that ... in DRS is the project that was listed" | Nothing was deleted or opened. Check which project folder DRS shows, press **Projects** again and select again. If it keeps saying this, open or delete the project in DRS |
+| "DRS did not give its projects' creation dates ..." | Nothing was changed. Open or delete the project in DRS itself |
 | "Companion is still starting" | Wait a moment; it contacts DRS by itself |
 | "DaVinci Resolve stopped answering." | If DRS has closed, press **Launch DRS**. If it is still open, wait: Companion connects again by itself if DRS answers within 3 minutes. Otherwise press **Refresh** |
 | "The app hit an error, so ... stopped. The details are in DRS_Companion.log." | Try again. If it happens again, read `DRS_Companion.log` in the Companion folder |
@@ -517,6 +561,7 @@ uses a new album and new file names.
 | "DaVinci Resolve did not close by itself, so Companion ended it." | Nothing: the project was saved before. Press **Launch DRS** to open DRS again |
 | "DaVinci Resolve is busy (for example playing or loading) and is not answering Companion yet." | Wait, or pause playback in DRS. Companion connects again by itself once DRS is free |
 | A card **DRS is busy** (and **DRS busy** at the top) while a timeline plays | DRS's window still answers Windows, so DRS is only busy. Wait, or pause playback in DRS: Companion comes back by itself within a few seconds. Only **Close Companion** is offered. If the card says **Companion is not answering** instead, use the buttons on it as described above |
+| A card **DRS has crashed** (and **DRS crashed** at the top) | DRS's crash report window is open. Press **Ignore** or **Send** there: Companion comes back by itself, then press **Launch DRS**. Companion leaves that window open. Tried only with a look-alike window, not a real DRS crash |
 | "DRS is still closing; wait until it has closed." | Wait, then try again |
 | "DRS was opened again while Companion stayed open and is not answering it." | Close DRS and Companion, then start Companion and press **Launch DRS** |
 | "DaVinci Resolve is not answering. Look at DRS for an error box, or a window that has closed." | Answer or close any box in DRS. Companion connects again by itself once DRS answers; if DRS has closed its window but still runs, end it and press **Launch DRS** |
@@ -550,7 +595,8 @@ Your existing timelines are never changed. Each edit makes a new timeline. Compa
 these in your project: rendering loads render settings; a new project saves the open one first, then saves itself;
 **Close DRS** saves the open one before closing; building sets the frame rate of a project
 Companion made, before its first timeline; **Import folder**, **Import photos** and **Make the
-album only** add photo albums; and photo export adds an album, saves the project and adds the
+album only** add photo albums; and photo export adds an album (more than one when photos share a
+name), saves the project and adds the
 color file to selected raw photos that have none (never to PNG or JPG photos). If its photo render stalls, Companion tells DRS to
 stop rendering. Companion removes its own finished photo render jobs from DRS's render queue.
 **Open** in the Projects list saves the open project first. **Delete** in the Projects list

@@ -130,6 +130,14 @@ def _picture(item, frame, size):
                                                        bottom, split))
 
 
+def photo_picture(path):
+    """Draw a practice photo's picture (its file does not exist)."""
+    top, bottom = _COLOURS.get(os.path.basename(path),
+                               ((150, 150, 160), (60, 60, 70)))
+    return pngwrite.png_bytes(pngwrite.gradient_pixels(240, 135, top,
+                                                       bottom, 0.4))
+
+
 def write_sandbox_files(places):
     """Create the sandbox's LUT files and invented transition pack."""
     for relative in (SAMPLE_LUT, "Film\\Warm Look.cube",
@@ -209,6 +217,7 @@ def preload_photos(controller, paths=DEMO_PHOTOS, timeout=None,
         status = controller.status
         if status and status.connected and not controller.busy and \
                 controller.photos is not None:
+            controller.photos.work._preview_reader = photo_picture
             ok, _ = controller.action("photo_import", {"paths": list(paths)})
             if ok:
                 controller.wait_idle(30)

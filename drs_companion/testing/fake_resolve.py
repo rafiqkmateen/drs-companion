@@ -68,6 +68,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import datetime
 import functools
 import itertools
 import ntpath
@@ -87,6 +88,7 @@ _PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGA"
     "WjR9awAAAABJRU5ErkJggg==")
 _ids = itertools.count(1)
+_DATE_BASE = datetime.datetime(2026, 12, 1, 9, 0, 0)
 
 
 TITLE_SECONDS = 5  # a Text+ title's length (125 frames at 25, 300 at 59.94)
@@ -1166,6 +1168,12 @@ class FakeProject(_Fake):
         self.late_switch = None  # jobs whose timeline shows on a later read
         self.photo_render_settings = {}
         self.uid = "project-%d" % next(_ids)
+        # What GetProjectAttributesInCurrentFolder gives as creationDate:
+        # ISO 8601 to the second, as seen on 21.2.1.7 (each its own here).
+        self.created = (_DATE_BASE + datetime.timedelta(
+            seconds=next(_ids))).strftime("%Y-%m-%dT%H:%M:%S-05:00")
+        # Its lastModifiedDate: moved by each save (SaveProject).
+        self.modified = self.created
 
     @api_call
     def GetUniqueId(self):
@@ -1400,7 +1408,12 @@ class FakeProject(_Fake):
         return job
 
     def _album_job(self, job, album):
-        """Make an album job's info as Resolve 21.2.0.6 showed it."""
+        """Make an album job's info as Resolve 21.2.0.6 showed it.
+
+        Seen on 21.2.1.7 (2026-12-07): photos of the same name but another
+        file type (a.jpg, a.tif) in one album job get the same file name,
+        so the last written replaces the others; so it is here.
+        """
         settings = dict(self.photo_render_settings)
         png = settings.get("Format") == self._world.PHOTO_FORMAT_PNG
         kind, ext = ("PNG", "png") if png else ("JPEG", "jpg")
@@ -1615,6 +1628,14 @@ class FakeProjectManager(_Fake):
         # disk) until it is saved, and it is gone if left unsaved (seen on
         # 21.2.1.7, 2026-12-05). Holds that one project until it is saved.
         self.unsaved = {}
+        # What GetCurrentProjectLibrary gives (None: no answer).
+        self.library = {"ProjectLibraryType": "Local",
+                        "ProjectLibraryName": "Local Database"}
+
+    @api_call
+    def GetCurrentProjectLibrary(self):
+        """Return the project library in use (a copy), or None."""
+        return dict(self.library) if self.library is not None else None
 
     @api_call
     def GetCurrentProject(self):
@@ -1710,12 +1731,27 @@ class FakeProjectManager(_Fake):
                 not current.media_pool.root.clips and \
                 not current.media_pool.root.subfolders:
             return False
+        if current is not None:  # its lastModifiedDate moves
+            current.modified = (_DATE_BASE + datetime.timedelta(
+                seconds=next(_ids))).strftime("%Y-%m-%dT%H:%M:%S-05:00")
         return current is not None
 
     @api_call
     def GetProjectListInCurrentFolder(self):
         """Return the project names."""
         return list(self.projects)
+
+    @api_call
+    def GetProjectAttributesInCurrentFolder(self):
+        """Return {name: attributes} of the listed projects (21.2.1.7).
+
+        As seen: the same names as the list, a never-saved project not in
+        it, and each creationDate kept through save, rename and reopen.
+        """
+        return {name: {"lastModifiedDate": project.modified,
+                       "creationDate": project.created, "notes": "",
+                       "liveCollaborationMode": "single_user"}
+                for name, project in self.projects.items()}
 
 
 class FakeResolve(_Fake):

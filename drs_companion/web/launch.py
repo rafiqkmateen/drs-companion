@@ -120,7 +120,15 @@ def _ask(kind, start):
         import tkinter as tk
         from tkinter import filedialog
         root = tk.Tk()
+        done = threading.Event()
         try:
+            if sys.platform == "win32":
+                try:
+                    threading.Thread(target=keep_picker_on_screen,
+                                     args=(PICKER_TITLES[kind], done),
+                                     daemon=True).start()
+                except Exception:  # noqa: BLE001 - the box opens anyway
+                    pass
             root.withdraw()
             root.attributes("-topmost", True)
             options = {"parent": root, "title": PICKER_TITLES[kind]}
@@ -137,7 +145,114 @@ def _ask(kind, start):
                 return [os.path.normpath(p) for p in chosen or ()]
             return os.path.normpath(chosen) if chosen else None
         finally:
+            done.set()
             root.destroy()
+
+
+# The picker box is looked at this many times, this far apart, once it
+# shows (about 2 seconds).
+PICKER_LOOKS = 8
+PICKER_PAUSE = 0.25
+
+
+def fit_rect(rect, area):
+    """Return ``rect`` moved inside ``area``, or None if already inside.
+
+    Both are (left, top, right, bottom). It shrinks only where it is
+    bigger than the area.
+    """
+    left, top, right, bottom = rect
+    a_left, a_top, a_right, a_bottom = area
+    width = min(right - left, a_right - a_left)
+    height = min(bottom - top, a_bottom - a_top)
+    left = min(max(left, a_left), a_right - width)
+    top = min(max(top, a_top), a_bottom - height)
+    moved = (left, top, left + width, top + height)
+    return None if moved == tuple(rect) else moved
+
+
+def keep_picker_on_screen(title, done, pid=None, windows=None, place=None,
+                          move=None, looks=PICKER_LOOKS,
+                          pause=PICKER_PAUSE):
+    """Keep this process's picker box (titled ``title``) on its monitor.
+
+    Until ``done`` is set: once the box shows, it is looked at ``looks``
+    times, ``pause`` seconds apart, and moved inside its monitor's work
+    area (not under the taskbar) when it sticks out. ``windows``,
+    ``place`` (handle -> (rect, work area)) and ``move`` (handle, rect)
+    are injected by tests. Windows only; returns how many moves were
+    made and never raises.
+    """
+    moved = 0
+    if windows is None and sys.platform != "win32":
+        return moved
+    pid = os.getpid() if pid is None else pid
+    try:
+        windows = windows or _top_windows
+        place = place or _window_place
+        move = move or _move_window
+        seen = 0
+        while not done.is_set() and seen < looks:
+            boxes = [hwnd for hwnd, owner, text, visible in windows()
+                     if owner == pid and visible and text == title]
+            for hwnd in boxes:
+                rect, area = place(hwnd)
+                inside = fit_rect(rect, area)
+                if inside is not None:
+                    move(hwnd, inside)
+                    moved += 1
+            if boxes:
+                seen += 1
+            done.wait(pause)
+    except Exception:  # noqa: BLE001 - the box stays where it is
+        pass
+    return moved
+
+
+def _window_place(hwnd):
+    """Return (window rect, its monitor's work area) of one window."""
+    import ctypes
+    from ctypes import wintypes
+
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.GetWindowRect.restype = wintypes.BOOL
+    user.GetWindowRect.argtypes = [wintypes.HWND,
+                                   ctypes.POINTER(wintypes.RECT)]
+    user.MonitorFromWindow.restype = wintypes.HMONITOR
+    user.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user.GetMonitorInfoW.restype = wintypes.BOOL
+    user.GetMonitorInfoW.argtypes = [wintypes.HMONITOR,
+                                     ctypes.POINTER(MonitorInfo)]
+    rect = wintypes.RECT()
+    if not user.GetWindowRect(hwnd, ctypes.byref(rect)):
+        raise OSError("no window rect")
+    monitor = user.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
+    info = MonitorInfo()
+    info.cbSize = ctypes.sizeof(MonitorInfo)
+    if not monitor or not user.GetMonitorInfoW(monitor, ctypes.byref(info)):
+        raise OSError("no monitor")
+    work = info.rcWork
+    return ((rect.left, rect.top, rect.right, rect.bottom),
+            (work.left, work.top, work.right, work.bottom))
+
+
+def _move_window(hwnd, rect):
+    """Move (and size) one window to ``rect``; not raised, not focused."""
+    import ctypes
+    from ctypes import wintypes
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.SetWindowPos.restype = wintypes.BOOL
+    user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND,
+                                  ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_int, wintypes.UINT]
+    left, top, right, bottom = rect
+    flags = 0x0004 | 0x0010  # SWP_NOZORDER | SWP_NOACTIVATE
+    if not user.SetWindowPos(hwnd, None, left, top, right - left,
+                             bottom - top, flags):
+        raise OSError("not moved")
 
 
 def pick_folder(start=None):

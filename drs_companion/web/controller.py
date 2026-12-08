@@ -37,6 +37,9 @@ from drs_companion.web.activity import ActivityFile
 
 SLIDE_FRAMES = 10
 LOG_KEEP = 200
+# A project's recorded creationDate after two different readings: never
+# equal to a date DRS lists, so that project's notes are never forgotten.
+UNSURE_DATE = "unsure"
 PROGRESS_SECONDS = 2.0
 FINISH_KEYS = ("steady", "auto_color", "title_on", "title")
 # The finishing switches of the drone build (voice clean-up was removed
@@ -177,6 +180,9 @@ class WebController:
         self._watching = False
         self._drs_gone = False  # the process watch saw DRS end (until back)
         self._force_end = force_end
+        # Ends DRS's left-over render helper after Close DRS; wired only
+        # for a real start.
+        self._end_helpers = None
         # DRS's crash record (adapter.crashlog.CrashRecord), wired only for
         # a real start; its baseline is taken as Close DRS is pressed.
         self._crash_check = None
@@ -1233,11 +1239,25 @@ class WebController:
         return True
 
     def _note_name(self, key, status):
-        """Remember project ``key``'s name and folder (see _tidy_names)."""
+        """Remember project ``key``'s name and folder (see _tidy_names).
+
+        0.4.12: also its creationDate. A date once recorded is never
+        replaced: a different reading makes the record UNSURE_DATE, which
+        never matches a listed date, so its notes are kept.
+        """
         name = getattr(status, "project", "") or ""
         if not name:
             return
         record = {"name": name, "folder": getattr(status, "folder", "") or ""}
+        read = getattr(status, "project_created", "") or ""
+        old = self._names_seen.get(key) or \
+            self.settings.project_names.get(key) or {}
+        known = old.get("created") or ""
+        if known and read and known != read:
+            read = UNSURE_DATE
+        created = known if known and read != UNSURE_DATE else read
+        if created:
+            record["created"] = created
         self._names_seen[key] = record
         if self._has_note(key) and \
                 self.settings.project_names.get(key) != record:
@@ -1463,6 +1483,13 @@ class WebController:
         if running:
             # A second copy would only get in the way of the first.
             raise ActionError(ALREADY_RUNNING_TEXT)
+        if running is False and self._end_helpers is not None:
+            # A left-over render helper stops the new DRS's script
+            # link (seen on real DRS), so it goes first.
+            try:
+                self._end_helpers()
+            except Exception:  # noqa: BLE001 - DRS starts anyway
+                pass
         self.adapter.launch_resolve()
         # Companion connects by itself once DRS answers.
         self._auto_until = _clock() + AUTO_CONNECT_SECONDS
@@ -1522,6 +1549,7 @@ class WebController:
         """
         adapter, stopping, done = self.adapter, self.stopping, self._exit_done
         force_end = self._force_end
+        end_helpers = getattr(self, "_end_helpers", None)
         crash = getattr(self, "_crash_check", None)
         base = getattr(self, "_crash_base", None)
         if force_end is None or base is None:
@@ -1564,6 +1592,11 @@ class WebController:
             end = _clock() + EXIT_WAIT_SECONDS
             while not stopping.wait(EXIT_POLL_SECONDS):
                 if running() is False:
+                    if end_helpers is not None:
+                        try:
+                            end_helpers()
+                        except Exception:  # noqa: BLE001 - it stays
+                            pass
                     done.put("gone")
                     return
                 now = _clock()
@@ -1713,10 +1746,17 @@ class WebController:
         self._need_projects_ok()
         names, listing = self._listed_names(names, version)
         folder = listing["folder"]
+        created = listing.get("created") or {}
+        # 0.4.12: a record counts only with the very creationDate listed
+        # (the adapter checks DRS still gives it); a record with no date
+        # (an older file) or an unsure one keeps its notes.
         forget = {}
         for key, record in self.settings.project_names.items():
-            if record.get("folder") == folder and record.get("name") in names:
-                forget.setdefault(record["name"], []).append(key)
+            name = record.get("name")
+            if record.get("folder") == folder and name in names and \
+                    created.get(name) and \
+                    record.get("created") == created.get(name):
+                forget.setdefault(name, []).append(key)
         self._project_list = None  # one delete per listing
 
         def done(result):
@@ -1728,7 +1768,8 @@ class WebController:
             self._show_error(error)
             self._list_projects()
             self._reconnect()
-        self.run_job("delete_projects", names, folder, forget, on_ok=done,
+        self.run_job("delete_projects", names, folder, forget,
+                     {n: created.get(n) for n in names}, on_ok=done,
                      on_error=failed, label="Deleting projects")
 
     def _projects_deleted(self, result):
@@ -1783,7 +1824,9 @@ class WebController:
             # DRS may have closed the old project before failing.
             self._show_error(error)
             self._reconnect()
+        created = listing.get("created") or {}
         self.run_job("open_project", names[0], listing["folder"],
+                     {names[0]: created.get(names[0])},
                      on_ok=done, on_error=failed, label="Opening project")
 
     def _projects_state(self):

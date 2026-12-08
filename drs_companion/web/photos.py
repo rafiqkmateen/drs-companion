@@ -245,11 +245,19 @@ class PhotoSession:
     def _export_note(run, folder):
         return ("Started the export of %s to %s as PNG files "
                 "(16 bit, "
-                "original size) from the new album %s. PNG and JPG photos "
+                "original size) from the new %s. PNG and JPG photos "
                 "get no color file; the chosen color file was put on each "
                 "other photo that had none." % (
                     count(len(run.photos), "selected photo"), folder,
-                    run.album))
+                    PhotoSession._album_text(run)))
+
+    @staticmethod
+    def _album_text(run):
+        """Return "album <name>", or name every album of a 0.4.12 run."""
+        albums = getattr(run, "albums", None)
+        if isinstance(albums, list) and len(albums) > 1:
+            return "albums " + ", ".join(albums[:-1]) + " and " + albums[-1]
+        return "album %s" % run.album
 
     def _answered_late(self, future, folder):
         """Keep an export that answered after the wait ran out.

@@ -33,6 +33,13 @@ CALLS = {
         "LoadProject": (("projectName", REQ),),
         "CloseProject": (("project", REQ),),
         "DeleteProject": (("projectName", REQ),),
+        # 0.4.12: each listed project's creationDate, so Delete and Open
+        # act only on the project that was listed (read only; seen on
+        # 21.2.1.7: to the second, kept through save, rename and reopen).
+        "GetProjectAttributesInCurrentFolder": (),
+        # 0.4.16: the project library, read at listing and again before
+        # Delete and Open (read only).
+        "GetCurrentProjectLibrary": (),
     },
     "Project": {
         "GetName": (),
@@ -239,6 +246,9 @@ KEYS = {
                                "TransitionDuration", "TransitionAlignment"),
     "ProjectSettings": ("timelineFrameRate", "timelineResolutionWidth",
                         "timelineResolutionHeight"),
+    "ProjectAttributes": ("creationDate", "lastModifiedDate"),
+    "ProjectLibraryInfo": ("ProjectLibraryType", "ProjectLibraryName",
+                           "IpAddress"),
     "RenderJobInfo": ("JobId", "TargetDir", "OutputFilename", "FormatWidth",
                       "FormatHeight", "PresetName", "VideoFormat",
                       "VideoCodec"),

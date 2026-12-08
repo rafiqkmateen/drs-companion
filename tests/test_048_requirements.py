@@ -715,10 +715,10 @@ class PublicCopyTests(unittest.TestCase):
 
 class VersionTests(unittest.TestCase):
     def test_version_is_current(self):
-        self.assertEqual(__version__, "0.4.11")
+        self.assertEqual(__version__, "0.4.16")
         with open(os.path.join(PROJECT_DIR, "installer", "DRS_Companion.iss"),
                   encoding="utf-8") as handle:
-            self.assertIn('#define AppVersion "0.4.11"', handle.read())
+            self.assertIn('#define AppVersion "0.4.16"', handle.read())
 
 
 # ----- the guides -------------------------------------------------------
@@ -736,7 +736,7 @@ class GuideTests(unittest.TestCase):
                 for wanted in ("21.2 or newer", "Studio", "goes online",
                                "Companion cannot be used with this DaVinci",
                                "Check online for a newer Companion",
-                               "DRS_Companion_Setup_0.4.11.exe"):
+                               "DRS_Companion_Setup_0.4.16.exe"):
                     self.assertTrue(wanted in text, wanted)
                 self.assertFalse("tick" in text.lower(), "tick")
 

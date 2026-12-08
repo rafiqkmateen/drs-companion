@@ -78,7 +78,7 @@ def readable(version, studio):
 def newer_version(tag, current):
     """Return "X.Y.Z" when ``tag`` is exactly vX.Y.Z and newer, else None.
 
-    ``current`` is this Companion's version ("0.4.11"). Any other tag
+    ``current`` is this Companion's version ("0.4.12"). Any other tag
     shape (a suffix, a space, a missing part) counts as nothing newer.
     """
     if not isinstance(tag, str):

@@ -38,11 +38,12 @@ ALLOWED_CHANGES = {
     # app's own copy, behind the same album check.
     "SetRenderSettings": ("_add_new_job", "_all_frames_again"),
     "AddTransition": ("_add_transition",),
-    # The album job (photo export) is added in _queue_album.
-    "AddRenderJob": ("_add_new_job", "_queue_album"),
+    # The album jobs (photo export) are added in _queue_one_album (changed
+    # on purpose in 0.4.12: one album and job per group of same names).
+    "AddRenderJob": ("_add_new_job", "_queue_one_album"),
     "SetCurrentPhotoAlbum": ("_queue_album",),
-    "SetPhotoRenderSettings": ("_queue_album",),
-    "CreatePhotoAlbumFromPhotos": ("_make_export_album",),
+    "SetPhotoRenderSettings": ("_queue_one_album",),
+    "CreatePhotoAlbumFromPhotos": ("_make_export_albums",),
     # Stops every render: only a stalled or overdue photo export.
     "StopRendering": ("_album_progress",),
     "AppendToTimeline": ("_place_cuts",),
@@ -184,7 +185,9 @@ class RuntimeTests(unittest.TestCase):
         resolve.add_project("Other", open=False)
         resolve.add_project("Kept", open=False)
         adapter, _ = make_adapter(resolve)
-        result = adapter.delete_projects(["Other", "Not There"], "", {})
+        # Changed on purpose in 0.4.12: the listed creation dates go too.
+        result = adapter.delete_projects(["Other", "Not There"], "", {},
+                                         adapter.list_projects()["created"])
         deleted = [c[2][0] for c in calls_named(resolve, "ProjectManager",
                                                "DeleteProject")]
         self.assertEqual(deleted, ["Other"])

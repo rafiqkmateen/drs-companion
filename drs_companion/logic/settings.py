@@ -55,9 +55,11 @@ class Settings:
     # "extra": [...]}}, so going back to a project brings them back.
     ticks_by_project: dict = field(default_factory=dict)
     # The name and DRS project folder of each project Companion keeps notes
-    # for: {project id: {"name": str, "folder": str}}, so deleting a
-    # project from the Projects list can forget its notes. Only ids that
-    # have a note are kept (names repeat across folders, hence the folder).
+    # for: {project id: {"name": str, "folder": str, "created": str}}, so
+    # deleting a project from the Projects list can forget its notes. Only
+    # ids that have a note are kept (names repeat across folders, hence the
+    # folder; a renamed project's old name can be reused, hence its
+    # creationDate, 0.4.12, without which its notes are kept).
     project_names: dict = field(default_factory=dict)
     # Where Import folder was last picked; its folder box starts there.
     last_import_folder: str | None = None
@@ -226,7 +228,11 @@ def _ticks_map(raw):
 
 
 def _names_map(raw):
-    """Check {project id: {"name": str, "folder": str}}; drop bad entries."""
+    """Check {project id: {"name", "folder"[, "created"]}}; drop bad ones.
+
+    "created" (0.4.12, the project's creationDate) is kept only when it is
+    non-empty text; an older record without it still loads.
+    """
     if not isinstance(raw, dict):
         return False, None
     kept = {}
@@ -236,6 +242,9 @@ def _names_map(raw):
                 isinstance(value.get("name"), str) and value["name"] and \
                 isinstance(value.get("folder"), str):
             kept[key] = {"name": value["name"], "folder": value["folder"]}
+            created = value.get("created")
+            if isinstance(created, str) and created:
+                kept[key]["created"] = created
     return True, kept
 
 

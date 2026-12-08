@@ -130,7 +130,7 @@ const SAMPLE_BUILT_INS = [
     'Slide Right|Slide Up|Slide and Hold|Spin|Stretch Blur|Three Color Flash|Tile Wipe|Tunnel of Light|Vee Wipe|Warp|Zoom In|Zoom In and Out']];
 function sample() {
   const clipNames = ['CLIP_0041.MP4','CLIP_0044.MP4','CLIP_0042.MP4','CLIP_0043.MP4','CLIP_0045.MP4','CLIP_0046.MP4','CLIP_0047.MP4','CLIP_0048.MP4','CLIP_0049.MP4','CLIP_0050.MP4','CLIP_0051.MP4','CLIP_0052.MP4'];
-  const infos = ['6K · 25 fps','6K · 25 fps','4K · 50 fps','4K · 25 fps','6K · 25 fps'];
+  const infos = ['5120 × 2880 · 25 · H.265 10-bit','5120 × 2880 · 25 · H.265 10-bit','3840 × 2160 · 50 · H.265 10-bit','3840 × 2160 · 25 · H.264 8-bit','5120 × 2880 · 25 · H.265 10-bit'];
   const durs = ['00:48','01:12','00:31','00:22','00:06','00:40','00:18','00:27','00:52','00:09','00:33','00:15'];
   const rows = [['CLIP_0041.MP4',6.2,14.5,'Cross Dissolve',10],['CLIP_0041.MP4',19.8,28.1,'Whip',16],['CLIP_0041.MP4',33.4,41.7,'Straight cut',0],
     ['CLIP_0044.MP4',8.3,16.6,'Additive Dissolve',12],['CLIP_0044.MP4',23.0,31.3,'Cross Dissolve',14],['CLIP_0044.MP4',38.5,46.8,'Dip To Color Dissolve',20],['CLIP_0044.MP4',55.2,63.5,'End',0]];
@@ -158,7 +158,7 @@ function sample() {
       { time: '09:14:05', text: '7 cuts planned, 57.96 s' }],
     job: null, result: null, firstStart: null, nameInUse: null, notice: null, drsClosing: false, waiting: false,
     blocked: null, newer: { on: true, version: null },
-    version: '0.4.11' /* sample only; the real number comes from the app */
+    version: '0.4.16' /* sample only; the real number comes from the app */
   };
 }
 function sampleFor(hash) {
@@ -272,8 +272,9 @@ function flash(msg) { flashMsg = msg; clearTimeout(flashTimer); flashTimer = set
    page itself has to notice that nothing answers; the app cannot tell it then. */
 const SILENT_MS = 45000;
 const SILENT_TEXT = 'No answer for 45 seconds: DRS may be busy or stuck. Look at DRS for an error box. Companion carries on by itself.';
-let askedAt = 0, silent = false, drsBusy = false, busyAskedAt = 0; /* askedAt: first state request still unanswered (0: none) */
-function setSilent(on) { if (silent !== on) { silent = on; if (!on) drsBusy = false; render(); } updateRescue(); }
+const CRASHED_TEXT = 'DRS has crashed and its crash report window is open. Press Ignore or Send there: Companion comes back by itself, then press Launch DRS.';
+let askedAt = 0, silent = false, drsBusy = false, drsCrashed = false, busyAskedAt = 0; /* askedAt: first state request still unanswered (0: none) */
+function setSilent(on) { if (silent !== on) { silent = on; if (!on) drsBusy = drsCrashed = false; render(); } updateRescue(); }
 
 /* While all of Companion is stuck, only its small helper program (rescue.py) can still act. It
    refuses while Companion answers. The card sits outside #app so no redraw rule can hide it. */
@@ -284,7 +285,13 @@ function updateRescue() {
   askBusy();
   if (rescueCard) return;
   /* DRS's window still answers Windows: DRS is busy (for example playing a timeline), not stuck. */
-  rescueCard = drsBusy
+  rescueCard = drsCrashed
+    ? h('div', { class: 'card rescue', role: 'alertdialog', 'aria-label': 'DRS has crashed' },
+      h('h2', { text: 'DRS has crashed' }),
+      h('div', { class: 'mute', text: CRASHED_TEXT }),
+      h('div', { class: 'row', style: 'margin-top:14px;justify-content:flex-end' }, btn('Close Companion', forceClose)),
+      h('div', { class: 'rescuesay', 'aria-live': 'polite' }))
+    : drsBusy
     ? h('div', { class: 'card rescue', role: 'alertdialog', 'aria-label': 'DRS is busy' },
       h('h2', { text: 'DRS is busy' }),
       h('div', { class: 'mute', text: BUSY_TEXT }),
@@ -317,15 +324,17 @@ const BUSY_TEXT = 'DaVinci Resolve is busy (for example playing a timeline) and 
 async function askBusy() {
   if (FILE || !rescue || Date.now() - busyAskedAt < 3000) return;
   busyAskedAt = Date.now();
-  let busy = false;
+  let busy = false, crashed = false;
   try {
     const r = await fetch('http://127.0.0.1:' + rescue.port + '/', { method: 'POST', cache: 'no-store',
       headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ token: rescue.token, do: 'drs_window' }) });
     const j = await r.json();
     busy = !!(j && j.busy === true);
-  } catch (e) { busy = false; }
-  if (busy !== drsBusy && silent) {
+    crashed = !!(j && j.crashed === true);
+  } catch (e) { busy = crashed = false; }
+  if ((busy !== drsBusy || crashed !== drsCrashed) && silent) {
     drsBusy = busy;
+    drsCrashed = crashed;
     if (rescueCard) { rescueCard.remove(); rescueCard = null; }
     updateRescue(); render();
   }
@@ -466,7 +475,7 @@ function topBar(s) {
   /* In a narrow window the buttons move to their own line and wrap there (Close Companion stays in
      view); the name, version, notice and project line wrap rather than end in "…". */
   return h('div', { class: 'row topbar' }, logoSvg(), h('div', { class: 'brand' }, h('div', { class: 'name' }, 'DRS Companion', ver, newerNote), ctx),
-    silent ? h('span', { class: 'pill warnp' }, drsBusy ? '● DRS busy' : '● Not responding')
+    silent ? h('span', { class: 'pill warnp' }, drsCrashed ? '● DRS crashed' : drsBusy ? '● DRS busy' : '● Not responding')
       : s.blocked ? h('span', { class: 'pill badp' }, '● DRS not supported')
       : s.unproven && !s.connected ? h('span', { class: 'pill badp' }, '● Needs DRS Studio 21.2')
       : s.waiting ? h('span', { class: 'pill' }, '● Contacting DRS')
@@ -485,7 +494,7 @@ function topNote(s) {
   return note ? h('div', { class: 'notebox' }, note) : null;
 }
 function topNoteText(s) {
-  if (silent) { const t = drsBusy ? BUSY_TEXT : SILENT_TEXT; return h('span', { class: 'pill warnp topnote', title: t, text: t }); }
+  if (silent) { const t = drsCrashed ? CRASHED_TEXT : drsBusy ? BUSY_TEXT : SILENT_TEXT; return h('span', { class: 'pill warnp topnote', title: t, text: t }); }
   return flashMsg ? h('span', { class: 'pill badp topnote', title: flashMsg, text: flashMsg })
     : (s.notice ? h('span', { class: 'pill warnp topnote', title: s.notice, text: s.notice }) : null);
 }

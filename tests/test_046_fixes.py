@@ -444,7 +444,7 @@ class RegressionTests(Base):
         from drs_companion import rescue
         with open(rescue.__file__, encoding="utf-8") as handle:
             text = handle.read()
-        self.assertIn('basename(buffer.value).lower() == "resolve.exe"', text)
+        self.assertIn('basename(buffer.value).lower() != "resolve.exe"', text)
 
 
 class HelperBusyQuestionTests(unittest.TestCase):
@@ -454,7 +454,8 @@ class HelperBusyQuestionTests(unittest.TestCase):
         import urllib.request
         from drs_companion import rescue
         server = rescue.RescueServer("tok", 5555, lambda: (True, "x"),
-                                     lambda: True, window_probe=probe)
+                                     lambda: True, window_probe=probe,
+                                     crash_probe=lambda: False)
         server.start()
         self.addCleanup(server.stop)
         request = urllib.request.Request(

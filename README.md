@@ -9,6 +9,8 @@ repetitive editing work takes a few clicks. Designed and directed by Rafiq, buil
 version, Companion cannot be used.**
 
 - Windows 10 or 11, 64-bit (tried only on Windows 11), with Chrome or Edge.
+- An RTX 5070 or better graphics card is recommended, not required. Tried on an RTX 5070 Ti
+  (12 GB) and an RTX 4060 (8 GB); on the 4060, Resolve stopped with its graphics error 702.
 - The setup file is not signed, so Windows may warn you. If you trust it, press **More info**,
   then **Run anyway**.
 - Resolve has sometimes crashed while closing after being used with Companion.
@@ -20,14 +22,14 @@ version, Companion cannot be used.**
 
 ## Download
 
-**[DRS_Companion_Setup_0.4.11.exe](https://github.com/rafiqkmateen/drs-companion/releases/download/v0.4.11/DRS_Companion_Setup_0.4.11.exe)**
+**[DRS_Companion_Setup_0.4.16.exe](https://github.com/rafiqkmateen/drs-companion/releases/download/v0.4.16/DRS_Companion_Setup_0.4.16.exe)**
 
-SHA-256: `27D908DBDE26CA1E01457F22A7A297982B0001B313F34F0F30DB7E8BA3817C63`
+SHA-256: `F58351C4170C6BF4FCABBC5EF8D7FA91A4F1395616860EE5378D81106C6D9110`
 
 To check the file before you run it, in PowerShell:
 
 ```powershell
-Get-FileHash .\DRS_Companion_Setup_0.4.11.exe -Algorithm SHA256
+Get-FileHash .\DRS_Companion_Setup_0.4.16.exe -Algorithm SHA256
 ```
 
 Then follow the [install guide](docs/install-guide.md). In Resolve, set **Preferences > System >
@@ -80,12 +82,42 @@ Design choices worth reading in the code:
 
 ## How it is tested
 
-- 1,375 automated tests (`unittest`), run against the fake Resolve, so no Resolve is needed.
+- 1,552 automated tests (`unittest`), run against the fake Resolve, so no Resolve is needed.
 - The installer's rules have their own small test programs in `installer/tests`.
 - Version 0.4.9 was walked through by script on real DaVinci Resolve Studio 21.2.1. One fault was
   found, fixed in 0.4.10 and checked again there. 0.4.11 then changed how the screens fit the
   window, which was checked in the browser.
-- The 0.4.11 setup file was run on a GitHub computer (Windows Server) with Python removed, both
+- For 0.4.12, two things its fixes rest on were tried on real Resolve Studio 21.2.1 with
+  throwaway projects: how a project's creation date behaves, and how Resolve names the files of
+  two photos with the same name. Three of the four fixes were then checked there. After Resolve
+  was switched to a same-named project folder with a same-named project, Delete and Open were
+  refused. Two photos with the same name gave two files, both with the color file. With Resolve
+  frozen, a new start asked, closed the stuck copy and started, then waited until Resolve
+  answered. The fourth, keeping another project's selected transitions when you delete, was
+  checked only with the fake Resolve.
+- At a render, Resolve starts a hidden second copy of itself that can stay after you quit. Left
+  there, it stopped Companion from connecting: Companion kept saying Resolve was starting, and a
+  Resolve opened again from Windows never answered. Fixed in 0.4.13 and 0.4.14 and checked on real
+  Resolve Studio 21.2.1: with a copy left behind, Companion cleared it and connected, both when
+  Companion was already open and when it was started after Resolve; **Close DRS** after a render
+  left nothing running. On the test PC copies stayed behind after renders that failed, not after
+  ones that succeeded, so some of these checks held a copy in place on purpose. A copy left by
+  ending Resolve by force in the middle of a render was gone by itself about two minutes later.
+  Companion ends only a hidden copy that is older than the running Resolve, or one left over when
+  you press **Close DRS** or **Launch DRS**.
+- For 0.4.16, on real Resolve Studio 21.2.1. By real mouse click, on a build before Delete and
+  Open gained their extra checks: the Open and Delete questions (Cancel and OK), the Close DRS
+  question (Cancel), the log folder button, and the import and export folder boxes. The photo
+  box was opened from the page, not by a click. With the extra checks, Delete and Open were run
+  by script and refused nothing they should allow. With Live Save off, a change survived
+  Companion switching projects. While Resolve plays, the busy screen showed. With Resolve's
+  crash report window still open after a crash, **Launch DRS** started Resolve and Companion
+  connected in about 90 seconds instead of 10 minutes.
+- Two 0.4.16 changes guard faults that were not reproduced. A box that sticks out under the
+  taskbar is moved back on screen (a box pushed there on purpose was moved back). While Resolve
+  quits, the likely path now words its message without scripting advice; that wording was shown
+  only with the fake Resolve, and real quits showed the usual words.
+- The 0.4.16 setup file was run on a GitHub computer (Windows Server) with Python removed, both
   silently and by clicking through its pages, each once normally and once with the ffmpeg
   download blocked. All four runs passed the start-up check.
 
@@ -110,16 +142,28 @@ Build the setup file with Inno Setup 6.7 from `installer/DRS_Companion.iss`.
 Besides the points at the top:
 
 - The block on an old or free Resolve is proven only with the fake Resolve; neither was tried.
-- If you close Companion's window while Resolve is hung, Companion cannot start again until
-  Resolve is closed.
-- A project renamed in Resolve while Companion was closed, with a new one then made under the old
-  name: deleting the new one also forgets the transitions selected for the renamed one.
-- Resolve's project folders are told apart by name only, so same-named folders holding
-  same-named projects can be confused. If you switch between such folders after Companion shows
-  the project list, **Delete can remove the wrong project, and no copy is kept**.
+- Delete and Open make sure of a project by its name and creation date, and refuse if Resolve's
+  project library or the project's last-saved date has changed since the list was shown. The
+  last-saved date of the project open in Resolve is not compared, because Live Save changes it.
+  For that project a copy made by exporting and importing it unchanged can carry the same
+  creation date: under the same name in a same-named project folder it could be taken for the
+  original. Delete keeps no copy.
+- If Resolve gives no project creation dates, Delete and Open are refused and you do them in
+  Resolve instead. Tried only on Resolve 21.2.1, which does give the dates.
+- With projects of the same name in two Resolve project folders, deleting one can in a rare case
+  also forget the transitions selected for the other.
+- If a running Companion has not answered for 25 seconds, starting it again asks whether to close
+  that copy. This can also happen while Resolve is only playing a timeline: answer **No** and
+  pause. While Resolve itself is frozen, the new copy waits until Resolve answers; what it
+  shows during that wait has not been seen.
 - If the folder you pick has no media of its own, Import folder looks up to 3 folder levels down;
   if it finds more than 500 files there, it imports nothing.
-- Two photos with the same name (for example a JPG and a TIF) cannot be exported together.
+- Companion ends a left-over render copy without checking what it is doing. Resolve 21.2.1 would
+  not quit in the middle of a render; if Resolve crashes during one, render that export again.
+- If Resolve crashes, Companion most likely stops answering while Resolve's crash report window
+  is open. If that is Resolve's only window, after 45 seconds Companion says **DRS has crashed**,
+  and it leaves the window for you to answer. The card was tried with a look-alike. On one real
+  crash Companion recognized Resolve's window, but the card itself was not seen.
 - Photo previews were tried with files from one camera maker.
 - Keeping the computer awake through a long render has not been proven.
 - The first start checks online for a newer version before you can switch that off.
