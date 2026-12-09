@@ -1,0 +1,176 @@
+:root{
+--bg-app:#0c0e12;--bg-surface:#111318;--bg-surface-elevated:#161a23;--bg-field:#0f131b;
+--border-subtle:#1e2330;--border-line:#262c39;--border-highlight:#3b82f6;
+--text-primary:#eef0f5;--text-secondary:#98a2b3;--text-muted:#5e687e;
+--accent-primary:#2563eb;--accent-primary-hover:#1d4ed8;--accent-secondary:#17233d;--accent-text:#8fb4ff;
+--status-ok:#4cd3a2;--status-ok-bg:#10372c;--status-warn:#f5c366;--status-warn-bg:#3a2c12;
+--status-bad:#ff8a80;--status-bad-bg:#3d1a17;--raise:#242b39;--num:#c6cede;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg-app)}
+body{font:400 13px "Geist","Inter","Segoe UI",sans-serif;color:var(--text-primary);overflow:auto}
+button,input,select{font:inherit;color:inherit}
+/* Below 480 x 520 the whole page scrolls rather than squeezing further. */
+.win{height:100vh;min-width:480px;min-height:520px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;overflow:hidden;position:relative}
+.row{display:flex;align-items:center;gap:10px}.grow{flex:1;min-width:0}.mute{color:var(--text-secondary)}
+.logo{width:34px;height:34px;border-radius:9px;background:var(--raise);display:grid;place-items:center;flex:none}
+.logo svg{width:22px;height:22px}
+/* Header text never ends in "...": the name, version and newer-version notice wrap as whole parts,
+   and the project line wraps. */
+.name{font-size:17px;font-weight:600;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px;row-gap:3px;overflow-wrap:anywhere}
+/* Top bar: the name keeps at least 260px and takes what is spare. When the buttons do not fit
+   beside it they move to their own line, kept to the right, and wrap there; never off screen. */
+.topbar{flex-wrap:wrap;row-gap:8px}
+.topbar .brand{flex:1 1 0;min-width:min(260px,100%)}.topbar .pill{flex:none}
+.topbtns{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px 10px;flex:0 1 auto;min-width:0;margin-left:auto}
+.name .ver{font-size:11px;font-weight:400;color:var(--text-secondary);white-space:nowrap}
+.name .newer{display:inline-block;max-width:100%;white-space:normal;text-align:left;font:inherit;font-size:11px;font-weight:600;color:var(--status-ok);background:var(--status-ok-bg);border:0;border-radius:10px;padding:1px 8px;cursor:pointer}
+.brand{display:flex;flex-direction:column;min-width:0;flex:0 1 auto;line-height:1.25}
+.ctx{font-size:12px;overflow-wrap:anywhere}
+.ctx b{color:var(--text-primary);font-weight:600}
+.card{background:var(--bg-surface);border:1px solid var(--border-line);border-radius:12px;padding:12px 14px}
+.btn{border:1px solid var(--border-line);background:var(--raise);border-radius:8px;padding:7px 13px;
+font-weight:600;white-space:nowrap;text-align:center;cursor:pointer}
+.btn:hover{border-color:#3a4356}
+.btn:focus-visible,.tab:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--border-highlight);outline-offset:1px}
+.btn.pri{background:var(--accent-primary);border-color:var(--accent-primary);font-size:15px;padding:11px 34px;color:#fff}
+.btn.pri:hover{background:var(--accent-primary-hover)}
+.btn.mini{padding:2px 8px;font-size:11px}
+.off,.btn:disabled,input:disabled,select:disabled{opacity:.38;pointer-events:none;cursor:default}
+.field{background:var(--bg-field);border:1px solid var(--border-line);border-radius:8px;padding:6px 10px;
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+div.field.grow{white-space:normal;overflow-wrap:anywhere} /* folder paths show their last folder */
+input.field,select.field{outline:none;width:100%}
+input.field:focus,select.field:focus{border-color:var(--border-highlight)}
+select.field{appearance:auto;padding:5px 8px}
+input.num.wide{width:84px}
+input.num{width:64px;flex:none;font:12px Consolas,"JetBrains Mono",monospace;color:var(--num)}
+.mono{font:12px Consolas,"JetBrains Mono",monospace;color:var(--num)}
+.pill{border-radius:20px;padding:3px 11px;font-weight:700;font-size:12px;white-space:nowrap}
+/* The warning note shows whole: beside the tabs while 280px are spare, else on its own line. */
+.notebox{flex:1 1 0;min-width:min(280px,100%);display:flex;justify-content:flex-end}
+.pill.topnote{min-width:0;max-width:100%;flex:0 1 auto;white-space:normal;overflow-wrap:anywhere;border-radius:10px;line-height:1.35}
+.ok{background:var(--status-ok-bg);color:var(--status-ok)}.badp{background:var(--status-bad-bg);color:var(--status-bad)}
+.warnp{background:var(--status-warn-bg);color:var(--status-warn)}
+.tabrow{gap:8px 14px;flex-wrap:wrap}.tabrow .tabs{flex:none}
+.tabs{display:inline-flex;align-self:flex-start;background:var(--bg-surface);border:1px solid var(--border-line);border-radius:10px;padding:3px}
+.tab{padding:5px 22px;border-radius:7px;font-weight:600;color:var(--text-secondary);background:none;border:0;cursor:pointer}
+.tab.on{background:var(--raise);color:#fff}
+.main{flex:1;min-height:0;display:flex;gap:12px}
+.col{display:flex;flex-direction:column;gap:10px;min-height:0}
+.side{width:380px;flex:none;overflow-y:auto;overflow-x:hidden}.side>.card{flex:none}
+/* The wide column scrolls (down in a short window, sideways in a narrow one) instead of running
+   under the bottom bar or off the window. */
+.main>.col.grow{overflow:auto}
+.insp{flex-wrap:wrap}.insp>.col.grow{min-width:min(300px,100%)}
+.wraprow{flex-wrap:wrap}.wraprow>.mute.grow{flex:1 0 100px}.wraprow>.btn:last-child{margin-left:auto}
+.box{display:inline-block;width:16px;height:16px;border-radius:5px;border:2px solid #4a5365;flex:none;position:relative;cursor:pointer;background:none}
+.box.on{background:#dbe3f2;border-color:#dbe3f2}
+.box.on::after{content:"";position:absolute;left:4px;top:0;width:4px;height:8px;border:solid #10141d;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.sw{width:32px;height:18px;border-radius:10px;background:#323a4b;position:relative;flex:none;border:0;cursor:pointer}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#9aa4b8}
+.sw.on{background:#dbe3f2}.sw.on::after{left:16px;background:#10141d}
+.head{display:flex;align-items:center;gap:9px}
+.head b{font-size:14px;font-weight:600}.chev{color:var(--text-secondary);width:10px}
+.head.click{cursor:pointer;user-select:none}
+.sum{margin-left:auto;color:var(--text-secondary);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cliplist{margin-top:8px}
+.clip{display:flex;align-items:center;gap:9px;padding:6px;border-top:1px solid var(--border-line);cursor:pointer}
+.clip.sel{background:var(--accent-secondary)}
+/* Full file name on its own line (wraps if it must, never cut off); details under it. */
+.cthumb{width:56px;height:32px;flex:none;border-radius:4px;overflow:hidden;background:var(--bg-field)}
+.cthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.clip .ci{display:flex;flex-direction:column;min-width:0;flex:1;gap:1px}
+.clip .n{white-space:normal;overflow-wrap:anywhere;line-height:1.25}
+.clip .m{color:var(--text-secondary);font-size:12px;overflow-wrap:anywhere}
+/* The Projects list: a tick for Delete, the name, and its own Open button. */
+.projlist{max-height:340px;overflow-y:auto;border-bottom:1px solid var(--border-line)}
+.projrow{display:flex;align-items:center;gap:9px;padding:6px;border-top:1px solid var(--border-line)}
+.projrow.sel{background:var(--accent-secondary)}
+.projrow span.grow{overflow-wrap:anywhere}
+.opt{border-top:1px solid var(--border-line);padding:9px 0 0;margin-top:9px}
+.opt .row{gap:9px}.small{font-size:11px;color:var(--text-secondary);margin-top:2px}
+.indent{margin:6px 0 0 41px}
+.pic{display:block;border-radius:8px;overflow:hidden;background:var(--bg-field);flex:none}
+.pic img,.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.tablewrap{overflow-y:auto;min-height:0;flex:1}
+table{width:100%;border-collapse:collapse}.tablewrap td:nth-child(3){max-width:0;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tablewrap td:not(:nth-child(3)){white-space:nowrap}
+th{text-align:left;color:var(--text-secondary);font-weight:600;font-size:11px;padding:2px 8px 5px;position:sticky;top:0;background:var(--bg-surface)}
+td{padding:3px 8px;border-top:1px solid var(--border-line);height:38px;white-space:nowrap}
+tr.click{cursor:pointer}tr.sel td{background:var(--accent-secondary)}
+.thumb{width:54px;height:30px;border-radius:5px;overflow:hidden;background:var(--bg-field)}
+.lbl{color:var(--text-secondary);font-size:11px;margin-bottom:3px}
+.strip{position:relative;height:30px;background:var(--bg-field);border:1px solid var(--border-line);border-radius:7px;margin-top:8px}
+#cutstrip{margin-top:20px}
+.seg{position:absolute;top:2px;bottom:2px;border-radius:4px;font-size:11px;font-weight:700;display:grid;place-items:center;overflow:hidden;cursor:pointer}
+.dia{position:absolute;top:9px;width:10px;height:10px;background:#e8ecf5;transform:rotate(45deg);margin-left:-5px;z-index:2;pointer-events:none}
+.mark{position:absolute;top:-5px;bottom:-5px;border-left:2px dashed var(--status-warn);z-index:3;pointer-events:none}
+.mark span{position:absolute;bottom:100%;right:-2px;font-size:10px;font-weight:700;color:var(--status-warn);white-space:nowrap}
+.scale{position:relative;height:15px;font-size:10px;color:var(--text-secondary);margin-top:3px}
+.scale span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.scale span:first-child{transform:none}.scale span:last-child{transform:translateX(-100%)}
+.seg2{display:inline-flex;background:var(--bg-field);border:1px solid var(--border-line);border-radius:9px;padding:3px}
+.seg2 button{padding:3px 11px;border-radius:6px;font-weight:600;color:var(--text-secondary);background:none;border:0;cursor:pointer}
+.seg2 button.on{background:var(--raise);color:#fff}
+.bar{display:flex;align-items:center;gap:12px;background:var(--bg-surface);border:1px solid var(--border-line);border-radius:12px;padding:10px 14px;min-height:68px;flex:none}
+.bar.bad{border-color:var(--status-bad)}
+/* In a narrow window the bar's buttons move under its text rather than off the window. */
+.bar{flex-wrap:wrap}.bar>.grow{min-width:min(240px,100%)}
+.bartitle{font-size:14px;font-weight:600;min-width:0;overflow-wrap:anywhere}
+.bartext{margin-top:4px;overflow-wrap:anywhere;line-height:1.35}
+.logline{font:12px Consolas,"JetBrains Mono",monospace;color:var(--num);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.logline .t,.logtoggle{color:#6b7486}
+.logline.pathline{white-space:normal;overflow-wrap:anywhere} /* the saved file's path, whole */
+.logrow{display:flex;align-items:baseline}
+.logrow .lt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.logrow .logtoggle{flex:none}
+.logtoggle{cursor:pointer;background:none;border:0;font:inherit;margin-left:12px;white-space:nowrap}
+.logpanel{position:absolute;left:16px;right:16px;bottom:92px;max-height:260px;overflow-y:auto;z-index:8;
+background:var(--bg-surface-elevated);border:1px solid var(--border-line);border-radius:12px;padding:10px 14px;box-shadow:0 10px 30px #0008}
+.logpanel .logline{white-space:normal;padding:2px 0}
+.prog{height:12px;background:#2a3140;border-radius:7px;overflow:hidden;margin-top:6px}
+.prog i{display:block;height:100%;background:#dbe3f2}
+/* One column; a long name wraps, so it is always read whole. */
+.checks{display:grid;grid-template-columns:minmax(0,1fr);gap:7px}
+.checks label{display:flex;align-items:center;gap:7px;cursor:pointer;min-width:0}
+.checks .tn{overflow-wrap:anywhere;min-width:0}
+.section{font-size:11px;font-weight:600;color:var(--text-secondary);margin:12px 0 6px}
+.tgroup:first-child .section{margin-top:2px}
+/* Dialogs and centred cards shrink to the window and scroll inside, so no edge is lost. */
+.veil{position:absolute;inset:0;background:#05070ac7;display:flex;align-items:center;justify-content:center;z-index:10;padding:12px;overflow:auto}
+.panel{width:560px;max-width:100%;max-height:100%;overflow:auto;padding:24px 26px;background:var(--bg-surface-elevated)}
+.panel h2{font-size:19px;font-weight:600;margin-bottom:12px}
+.badline{background:var(--status-bad-bg);color:var(--status-bad);border-radius:8px;padding:9px 12px;font-weight:600}
+.warnline{background:var(--status-warn-bg);color:var(--status-warn);border-radius:8px;padding:7px 12px;font-weight:600}
+.step{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--accent-secondary);color:var(--accent-text);margin-right:9px;font-size:12px;font-weight:700}
+.center{align-items:center;justify-content:center}
+.center>.card{max-width:100%;max-height:100%;overflow:auto}
+.firstpanel{width:620px;max-width:100%;max-height:100%;overflow:auto;padding:28px}
+.firstpanel h2{margin:22px 0 6px;font-size:15px}
+input[type=range]{width:100%;accent-color:#dbe3f2;margin:6px 0 2px}
+.split{display:flex;justify-content:space-between}
+/* Photos */
+.subbar{font-size:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:9px;overflow-y:auto;min-height:0;flex:1;align-content:start}
+.ph{position:relative;height:98px;border-radius:8px;overflow:hidden;border:2px solid transparent;cursor:pointer}
+.ph.sel{border-color:#fff}.ph .box{position:absolute;left:6px;top:6px;background:#0f131bcc}
+.ph .box.on{background:#dbe3f2}
+.ph small{position:absolute;left:0;right:0;bottom:0;background:#000a;font-size:10px;padding:2px 7px;line-height:1.35}
+.stage{position:relative;flex:1;min-height:0;display:grid;place-items:center;container-type:size}
+.frame{position:relative;aspect-ratio:4/3;width:min(100cqw,133.33cqh);border-radius:6px;overflow:hidden;user-select:none}
+.frame .layer{position:absolute;inset:0}
+.frame .layer svg{width:100%;height:100%;display:block}
+.ph img,.frame .layer img{width:100%;height:100%;object-fit:cover;display:block}
+/* Large views show the whole picture, never cropped. */
+.frame .layer img,.pic img{object-fit:contain}
+.tag{position:absolute;top:8px;font-size:11px;font-weight:700;background:#000a;padding:2px 8px;border-radius:5px;z-index:3;pointer-events:none}
+.photoleft{width:300px;flex:none;overflow-y:auto}
+.photoside{width:320px;flex:none;overflow-y:auto;overflow-x:hidden}
+/* A narrow window: the photo columns give the photo in the middle more room. */
+@media (max-width:1000px){.photoleft{width:230px}.photoside{width:260px}}
+.photoside .small,.photoside .warnline{overflow-wrap:anywhere}
+.slider .split b{font:12px Consolas,"JetBrains Mono",monospace;color:var(--num)}
+.rescue{position:fixed;top:118px;right:16px;width:460px;max-width:calc(100vw - 32px);overflow:auto;z-index:20;background:var(--bg-surface-elevated);border-color:var(--status-warn);padding:18px 20px;box-shadow:0 10px 30px #0008}
+.rescue h2{font-size:16px;font-weight:600;margin-bottom:8px;color:var(--status-warn)}
+.rescue .small{margin-top:8px;font-size:12px;line-height:1.4}
+.rescuesay{margin-top:10px;font-weight:600;overflow-wrap:anywhere}
+.rescuesay:empty{display:none}

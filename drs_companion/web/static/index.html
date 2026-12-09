@@ -1,0 +1,17 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DRS Companion</title>
+<script>
+/* Served by the app the files live under /static/; opened as a file they sit beside this page. */
+window.DRS_BASE = location.protocol === 'file:' ? '' : '/static/';
+document.write('<link rel="stylesheet" href="' + DRS_BASE + 'app.css' + location.search + '">');
+</script>
+</head>
+<body>
+<div id="app" class="win"></div>
+<script>document.write('<script src="' + DRS_BASE + 'app.js' + location.search + '"><\/script>');</script>
+</body>
+</html>
