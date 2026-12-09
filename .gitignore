@@ -1,0 +1,12 @@
+lib/
+bin/
+config.json
+config.json.tmp
+config.unreadable*.json
+*.log
+logs/
+live_check/
+tests/_work/
+__pycache__/
+*.pyc
+out/

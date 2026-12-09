@@ -1,0 +1,7 @@
+# Keep Windows line endings in batch files: cmd.exe can lose labels in
+# files with bare LF line ends.
+*.bat text eol=crlf
+
+# Pictures and the icon are binary.
+*.png binary
+*.ico binary
